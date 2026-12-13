@@ -1,14 +1,43 @@
-# LifeLog Local
+![LifeLog Local — A private timeline for macOS](docs/images/cover.svg)
 
-[简体中文](README.zh-CN.md) · [Data format](FORMAT.md) · [Contributing](CONTRIBUTING.md)
+<p align="center">
+  <a href="README.zh-CN.md"><strong>简体中文</strong></a> ·
+  <a href="#try-the-demo">Offline demo</a> ·
+  <a href="#build-the-mac-app">Build on Mac</a> ·
+  <a href="FORMAT.md">File formats</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
 
-LifeLog Local turns small event files into a searchable timeline on your Mac. It works offline and needs no account, AI service or background server. A SwiftUI menu bar app runs a Python worker on demand. The current interface and daily reports are in Simplified Chinese.
+**LifeLog Local** brings Mac app activity, quick notes and files you save from iPhone into one searchable timeline. It runs on your Mac without an account, a server or an AI subscription.
 
-**Source preview · 0.4.0.** This preview adds an encrypted Mac vault, review before import, queue recovery, and offline trade history import. Try the synthetic demo first. A successful build checks the packaged worker with temporary data. It does not test your iCloud setup, app tracking or OCR accuracy.
+把 Mac 上写的随记和 iPhone 上保存的内容放到同一条时间线。日常记录可离线使用。[查看中文介绍与安装说明 →](README.zh-CN.md)
 
-## Try a day in a temporary folder
+![LifeLog Local in light mode showing Mac notes and iPhone events in chronological context](docs/images/timeline.png)
 
-Run from a checkout using Python 3.9 or newer. The demo generator creates a new temporary directory with synthetic events and prints its path. Open `Timeline.html` inside it to see the combined example. The commands below import only its ten phone files into a separate temporary database.
+*SwiftUI dashboard with 18 simulated events. The interface and daily reports are in Simplified Chinese. [0.4.0 source preview](VERSION) · [macOS 13+](#build-the-mac-app) · [Build checks](https://github.com/joemaskff-blip/LifeLog-Local/actions/workflows/checks.yml) · [MIT](LICENSE)*
+
+## Find something you saved
+
+You saved an article on your phone in the morning and made a quick note on your Mac that afternoon. Which app was it in? Search for `阅读` (“reading”) to bring the original share, the note and two app events together. The sidebar keeps the full day's totals.
+
+![Dark mode search for 阅读 showing four matching notes, shares and app events](docs/images/search.png)
+
+| What you can do | How it works |
+| --- | --- |
+| Reconstruct a day | Opt into foreground app tracking. LifeLog pairs open and close events and counts overlapping intervals once. Unpaired events remain visible. |
+| Review incoming files | Choose a dedicated folder for iPhone files. Review shares and media before archiving. Run Apple Vision locally on individual images when needed. |
+| Take your data with you | Export the whole day as searchable HTML, Markdown, JSONL and original files. Keep an encrypted backup and test recovery in a fresh directory. |
+
+## Try the demo
+
+**[Download the source ZIP](https://github.com/joemaskff-blip/LifeLog-Local/archive/refs/heads/main.zip)**, unzip it and open `docs/demo.html` in a browser. No install is needed for the offline report. Search for `五分钟 位置` to find one note from 15:10. Clear the search to see all 18 entries.
+
+The example includes one unmatched event. Maps opened at 18:24, but no close event arrived. LifeLog leaves that interval out of the duration estimate.
+
+<details>
+<summary>Reproduce the demo and check duplicate handling with Python 3.9+</summary>
+
+Run from the project root. The generated HTML includes Mac and phone events. The commands import just the ten phone files into a separate temporary plaintext database.
 
 ```sh
 DEMO="$(python3 -B Tests/make_demo.py)"
@@ -21,9 +50,11 @@ python3 -I -B Core/lifelog.py daily --home "$STORE" --day 2025-01-15
 
 Expect ten new events on the first scan and zero on replay. The last command prints the directory containing the offline HTML report, Markdown, JSONL, sessions and copies of referenced files.
 
+</details>
+
 ## Build the Mac app
 
-Use macOS 13 or later, Apple Command Line Tools with Swift 5.9 or newer, and a working `/usr/bin/python3` 3.9+ with SQLite 3.24 or newer. No pip packages are required.
+Use macOS 13 or later, Apple Command Line Tools with Swift 5.9 or newer, and a working `/usr/bin/python3` 3.9+ with SQLite 3.24 or newer. No pip packages are required. To use phone events, configure your own [file-producing shortcuts](FORMAT.md).
 
 ```sh
 zsh Start.command --diagnose
