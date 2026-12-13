@@ -1,0 +1,55 @@
+# Local databases, archives and private event data
+*.sqlite*
+*.db
+Objects/
+Exports/
+Restored-*/
+Backup-*/
+INCOMPLETE
+*.jsonl
+*.m4a
+*.png
+*.jpg
+*.jpeg
+*.heic
+*.heif
+*.webp
+*.zip
+.env
+.env.*
+# Phone events outside the synthetic fixtures
+open_*.txt
+close_*.txt
+notify_*.txt
+share_*.txt
+# Build and development files
+.DS_Store
+build/
+.build/
+__pycache__/
+*.py[cod]
+.venv/
+*.xcuserstate
+xcuserdata/
+# Regenerate samples locally. Keep raw imports and personal exports out of Git.
+*.txt
+*.csv
+*.tsv
+*.mov
+*.mp4
+*.wav
+*.pdf
+*.log
+*.pem
+*.key
+*.p12
+*.bak
+*.tar*
+*.dmg
+*.app/
+media/
+Phone/
+Daily.md
+Timeline.html
+sessions.json
+snapshot.json

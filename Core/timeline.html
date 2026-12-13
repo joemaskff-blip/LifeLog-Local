@@ -1,0 +1,35 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>LifeLog　@@DATE@@</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:860px;padding:32px 6vw 80px;color:#193c37;background:#f5f6f1;font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+header,section,nav{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header{font-weight:650;font-size:18px}header b{letter-spacing:-.5px}header b:before{content:"";display:inline-block;width:10px;height:10px;background:#c78430;border-radius:50%;margin-right:8px}
+small,em,footer{font-size:12px;color:#5e716e;font-style:normal;font-weight:400}
+h1{font-size:clamp(26px,6vw,40px);letter-spacing:-1.2px;margin:26px 0 14px;font-weight:550;font-variant-numeric:tabular-nums}
+section{background:#124c43;color:white;border-radius:18px;padding:20px clamp(13px,3vw,36px)}
+section div{font-size:12px;color:#cfe3d8}strong{display:block;font-weight:500;letter-spacing:-.4px;font-size:clamp(19px,5vw,30px);font-variant-numeric:tabular-nums;color:white}
+nav{margin:24px 0 4px}input,select{background:#fff;color:inherit;border:1px solid #d4ded5;min-width:0;font:inherit;border-radius:10px;padding:10px}
+input{flex:1}select{max-width:38%}article{display:grid;grid-template-columns:104px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:18px 0;border-bottom:1px solid #dce2dc}
+[hidden]{display:none}time{font:12px ui-monospace,monospace}a{font-size:12px;color:#137765;text-decoration:none}
+h3{font-size:16px;font-weight:560;margin:2px 0}p{white-space:pre-wrap;margin:3px 0;color:#3c5d56}article div{overflow-wrap:anywhere}
+em{color:#9c591b}footer{margin-top:22px}
+@media(max-width:500px){body{padding:20px 5vw 45px}article{grid-template-columns:88px minmax(0,1fr) auto;gap:6px}time{font-size:11px}section{padding:16px 14px}input,select{font-size:16px}}
+</style>
+<header><b>LifeLog</b><small>@@MODE@@</small></header>
+<h1>@@DATE@@</h1>
+<section><div>全天记录<strong>@@COUNT@@</strong></div><div>配对覆盖时长<strong>@@DURATION@@</strong></div><div>配对待核<strong>@@ISSUES@@</strong></div></section>
+<nav><input type="search" aria-label="搜索" placeholder="搜索这一天"><select aria-label="过滤类型"><option value="">全部记录</option><option value="open">打开</option><option value="close">关闭</option><option value="note">随记</option><option value="share">收藏</option><option value="image">图片</option><option value="voice">语音</option><option value="notify">通知</option><option value="gap">中断</option></select></nav>
+<small id="hint">北京时间 · 最新在前</small>
+<main>@@LIST@@</main>
+<footer>前台时长按配对区间合并估算。缺失时段保留为空白。</footer>
+<script>
+const box=document.querySelector('input'),type=document.querySelector('select'),rows=Array.from(document.querySelectorAll('article'));
+function filter(){
+let count=0;const words=box.value.trim().toLowerCase().split(/\s+/);
+for(const r of rows){r.hidden=(type.value&&r.dataset.type!==type.value)||!words.every(w=>r.textContent.toLowerCase().includes(w));if(!r.hidden)count++}
+document.querySelector('#hint').textContent='显示 '+count+' 条 · 上方统计为全天 · 北京时间';
+}
+box.addEventListener('input',filter);type.addEventListener('change',filter)
+</script></html>
