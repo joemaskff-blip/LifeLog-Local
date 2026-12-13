@@ -7,6 +7,7 @@ private func duration(_ ms: Int) -> String {
 }
 private struct EventView: View {
     let row: Entry
+    let ocrPaused: Bool
     let recognize: () -> Void
     @State private var expanded = false
     var body: some View {
@@ -22,7 +23,12 @@ private struct EventView: View {
                     Text(verbatim:row.app.isEmpty ? row.label : row.app).fontWeight(.medium)
                     if !row.app.isEmpty {Text(row.label).foregroundStyle(.secondary)}
                     Spacer()
-                    if row.kind == "image" { Button("识别文字",action:recognize) }
+                    if row.kind == "image" && row.ocr_state != "done" && row.method == nil {
+                        Button(row.ocr_state == "failed" ? "重试识别" :
+                               (ocrPaused ? (row.ocr_state == nil ? "加入识别队列" : "等待恢复") : "识别文字"),
+                               action:recognize)
+                            .disabled(ocrPaused && row.ocr_state != nil)
+                    }
                     if !row.path.isEmpty {
                         Button("打开原件") {if !NSWorkspace.shared.open(URL(fileURLWithPath:row.path)) {
                                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:row.path)])
@@ -35,6 +41,21 @@ private struct EventView: View {
                         Button(expanded ? "收起" : "展开预览"){expanded.toggle()}.buttonStyle(.link)
                     }
                 }
+                if let result = row.recognized, !result.isEmpty {
+                    Text("图片识别 · " + (row.method ?? "本机")).font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim:result).lineLimit(expanded ? nil : 3).textSelection(.enabled)
+                    if row.detail.isEmpty || (row.detail.count<=60 && !row.detail.contains("\n")) {
+                        Button(expanded ? "收起" : "展开预览"){expanded.toggle()}.buttonStyle(.link)
+                    }
+                } else if row.ocr_state == "done" {
+                    Text("识别完成，未发现文字").font(.caption).foregroundStyle(.secondary)
+                }
+                if let text = row.transcript, !text.isEmpty {
+                    Text("语音转写 · 本机").font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim:text).lineLimit(expanded ? nil : 3).textSelection(.enabled)
+                    Button(expanded ? "收起" : "展开预览"){expanded.toggle()}.buttonStyle(.link)
+                }
+                if let problem = row.ocr_problem {Text(ocrIssue(problem)).font(.caption).foregroundColor(.orange)}
                 if !row.flags.isEmpty {Text(row.flags).font(.caption).foregroundColor(.orange)}
                 if row.flags.contains("同名文件内容变更") {
                     Text(verbatim:"\(row.source) · \(row.received) 收件 · SHA-256 \((row.digest ?? "").prefix(12))")
@@ -55,6 +76,13 @@ private struct HealthView: View {
         let a = report.audit
         VStack(alignment:.leading,spacing:8) {
             Text("原件核对 · 全部日期").fontWeight(.semibold)
+            if log.blockedBatches>0 {
+                Button("隔离异常批次并保留"){log.holdBlocked()}
+            }
+            if report.heldBatches>0 {
+                Text("隔离中 \(report.heldBatches) 批 · 未计入时间线").foregroundColor(.orange).font(.caption)
+                Button("重试隔离批次"){log.refresh(recovery:"retry-held")}
+            }
             if let stamp = report.lastReceipt {
                 Text("最近收件 " + String(stamp.prefix(19)).replacingOccurrences(of:"T",with:" "))
                     .font(.caption).foregroundStyle(.secondary)
@@ -79,6 +107,35 @@ private struct HealthView: View {
     }
 }
 
+private struct ReviewView: View {
+    @ObservedObject var log: Journal
+    let report: Report
+    var body: some View {
+        VStack(alignment:.leading,spacing:6) {
+            Text("已归档原件 " + ByteCountFormatter.string(fromByteCount:Int64(report.usedBytes),countStyle:.binary)).font(.caption)
+            if report.reviewCount > 0 {
+                DisclosureGroup("待本人核对 \(report.reviewCount) 件") {
+                    Text("仅列出前 30 件。先在访达检查，再允许归档。跳过会记住本目录下的该文件版本。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    ForEach(report.reviews) { row in
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(verbatim:row.path).font(.caption).lineLimit(2)
+                            HStack {
+                                Button("定位") {
+                                    let file = URL(fileURLWithPath:log.inbox).appendingPathComponent(row.path)
+                                    NSWorkspace.shared.activateFileViewerSelecting([file])
+                                }
+                                Button("允许"){log.review(row,approve:true)}
+                                Button("跳过"){log.review(row,approve:false)}
+                            }.controlSize(.small)
+                        }.padding(.vertical,4)
+                    }
+                }.disabled(log.inbox.isEmpty || log.paused)
+            }
+        }
+    }
+}
+
 struct Dashboard: View {
     @ObservedObject var log: Journal
     func move(_ n: Int) {
@@ -87,12 +144,13 @@ struct Dashboard: View {
     var sidebar: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:14) {
-                Label("LifeLog",systemImage:"square.stack.3d.up.fill").font(.title.bold()).foregroundColor(.teal)
-                Text(log.paused ? "已暂停自动采集" : "个人时间线  ·  本机存储").foregroundStyle(.secondary)
+                Label("LifeLog Local",systemImage:"square.stack.3d.up.fill").font(.title.bold()).foregroundColor(.teal)
+                Text(log.paused ? "已暂停自动采集" : "加密资料库  ·  已解锁").foregroundStyle(.secondary)
                 Divider()
+                Button("运行隔离自检"){log.selfCheck()}.help("用临时样本验证收件、识别与恢复，不写入当前资料库")
                 Text("iPhone 收件目录").fontWeight(.semibold)
                 if log.inbox.isEmpty {
-                    Text("选择「文件」里保存专门用于测试或导入的文件夹。").foregroundStyle(.secondary)
+                    Text("选择「文件」里保存截图和开关记录的 LifeLog 文件夹。").foregroundStyle(.secondary)
                 } else {Text(verbatim:log.inbox).font(.caption).lineLimit(3).truncationMode(.middle).textSelection(.enabled)}
                 HStack {
                     Button(log.inbox.isEmpty ? "选择文件夹…" : "更换…"){log.choose()}
@@ -105,11 +163,29 @@ struct Dashboard: View {
                     }.disabled(log.paused)
                 }
                 Toggle("记录 Mac 前台应用",isOn:Binding(get:{log.tracking},set:{log.setTracking($0)})).toggleStyle(.switch)
+                if log.idle {Text("闲置中，已停止累计前台时长").font(.caption)}
                 DisclosureGroup("采集保护") {
                     VStack(alignment:.leading,spacing:6) {
+                        Toggle("登录时启动",isOn:Binding(get:{log.atLogin},set:{log.setLogin($0)}))
+                        if !log.loginMessage.isEmpty {Text(log.loginMessage).font(.caption).foregroundColor(.orange)}
+                        Picker("闲置后切段",selection:$log.idleMinutes) {
+                            Text("关闭").tag(0)
+                            Text("5 分钟").tag(5)
+                            Text("10 分钟").tag(10)
+                            Text("30 分钟").tag(30)
+                        }
+                        Text("阅读时也可能没有操作。仅检查距上次输入的时间。").font(.caption)
                         Text("跳过这些 Mac 应用，按名称匹配，逗号分隔。手机原件不受影响。").font(.caption)
                         TextField("排除的应用",text:$log.excluded,axis:.vertical)
                             .textFieldStyle(.roundedBorder).lineLimit(2...5)
+                        Toggle("先审查图片、语音、分享和通知",isOn:$log.reviewMedia)
+                        Text("疑似密码或验证码的文字会自动待审。此开关只影响新收件。").font(.caption)
+                        Picker("原件上限",selection:$log.cap) {
+                            Text("不限").tag(0)
+                            Text("1 GiB").tag(1024)
+                            Text("5 GiB").tag(5120)
+                            Text("20 GiB").tag(20480)
+                        }
                         Picker("收件预留",selection:$log.reserve) {
                             Text("不预留").tag(0)
                             Text("512 MiB").tag(512)
@@ -122,9 +198,25 @@ struct Dashboard: View {
                 Button(log.paused ? "恢复自动采集" : "暂停自动采集"){log.pause()}
                 Divider()
                 if let r = log.report {
+                    Button(r.ocrPaused ? "启用按需图片识别" : "暂停图片识别") {
+                        log.refresh(ocrPause:!r.ocrPaused)
+                    }.help("不自动扫描图片。仅运行所选图片的本机识别。")
                     Text("\(r.day)  ·  北京时间").font(.subheadline.weight(.medium))
                     Text(duration(r.coverage)).font(.system(size:29,weight:.semibold,design:.rounded)).monospacedDigit()
                     Text("已配对前台时长 · 跨设备去重").font(.caption).foregroundStyle(.secondary)
+                    DisclosureGroup("交易历史 · 只读导入") {
+                        Text(r.trading.observed_app ? "有 MT5 应用开关记录" : "未观测到 MT5 应用开关").font(.caption)
+                        if r.trading.sources.isEmpty {
+                            Text("未导入交易历史，成交未知").font(.caption)
+                        }
+                        ForEach(r.trading.sources) { account in
+                            if let total = account.total_deals {
+                                Text(verbatim:"\(account.source)：按声明完整的导入历史，共 \(total) 笔").font(.caption)
+                            } else {
+                                Text(verbatim:"\(account.source)：已导入 \(account.imported_deals) 笔，全日总数未知").font(.caption)
+                            }
+                        }
+                    }
                     Text("\(r.total) 条记录  ·  \(r.counts["image",default:0]) 张图片")
                     ForEach(Array(r.stats.prefix(6).indices), id:\.self) { i in
                         HStack {
@@ -132,6 +224,7 @@ struct Dashboard: View {
                             Spacer(); Text(duration(r.stats[i].elapsed)).monospacedDigit()
                         }.font(.caption)
                     }
+                    ReviewView(log:log,report:r)
                     HealthView(log:log,report:r)
                     DisclosureGroup("配对待核 \(r.unpaired) 条") {
                         ForEach(r.issues.indices,id:\.self) { i in
@@ -144,13 +237,15 @@ struct Dashboard: View {
                             Text("\(r.problems[i].path) · \(r.problems[i].detail)").font(.caption).textSelection(.enabled)
                         }
                     }
-                    Text("列表各显示前 50 条。").font(.caption2).foregroundStyle(.secondary)
+                    Text("待核和异常列表各显示前 50 条。").font(.caption2).foregroundStyle(.secondary)
                 }
                 Divider()
                 Button("导出所选日全部原件及日报"){log.refresh(export:"daily")}
-                Button("生成本机完整备份"){log.refresh(export:"backup")}
-                Button("从备份恢复到新目录…"){log.recover()}
-                Button("打开数据目录"){NSWorkspace.shared.open(Worker.base)}.buttonStyle(.link)
+                Button("创建加密备份…"){log.encrypted(restore:false)}
+                Button("从加密备份恢复…"){log.encrypted(restore:true)}
+                Text("请将加密备份另存到其他安全介质。").font(.caption).foregroundStyle(.secondary)
+                Button("从明文备份恢复…"){log.recover()}
+                Button("打开已解锁的资料库"){NSWorkspace.shared.open(Worker.base)}.buttonStyle(.link)
             }.frame(maxWidth:.infinity,alignment:.leading).padding(20)
         }.frame(width:276).background(Color(nsColor:.windowBackgroundColor))
     }
@@ -187,7 +282,7 @@ struct Dashboard: View {
                     ScrollView {
                         LazyVStack(alignment:.leading,spacing:0) {
                             ForEach(r.rows) { row in
-                                EventView(row:row) {log.refresh(image:row)}
+                                EventView(row:row,ocrPaused:r.ocrPaused) {log.refresh(image:row)}
                                 Divider()
                             }
                         }.padding(.trailing,6)
@@ -201,8 +296,15 @@ struct Dashboard: View {
                     Spacer()
                     VStack(spacing:12) {
                         Image(systemName:"tray").font(.largeTitle).foregroundColor(.teal)
-                        Text("当前范围还没有记录").font(.headline)
-                        Text("试试「所有日期」，或在上方记下一句话。").foregroundStyle(.secondary)
+                        if log.inbox.isEmpty && log.query.isEmpty && !log.conflictsOnly {
+                            Text("先用一条随记试试").font(.title3.bold())
+                            Text("在上方写一句话，按回车保存。").foregroundStyle(.secondary)
+                            Text("准备好后再接入手机，新图片和语音默认先待审。").font(.callout)
+                            Button("选择 iPhone 收件目录…"){log.choose()}.buttonStyle(.borderedProminent).tint(.teal)
+                        } else {
+                            Text("当前范围还没有记录").font(.headline)
+                            Text("试试「所有日期」，或查看左侧待审项目。").foregroundStyle(.secondary)
+                        }
                         if log.offset>0 {Button("回到首页"){log.offset = 0;log.refresh()}}
                     }.frame(maxWidth:.infinity)
                     Spacer()
@@ -214,6 +316,10 @@ struct Dashboard: View {
                     Spacer()
                     Text("正文预览最多 800 字").foregroundStyle(.secondary)
                 }.font(.caption)
+                if log.blockedBatches>0 {
+                    Button("有 \(log.blockedBatches) 批记录被阻塞，隔离并保留…"){log.holdBlocked()}.foregroundColor(.orange)
+                }
+                if !log.queueWarning.isEmpty {Text(log.queueWarning).foregroundColor(.red)}
                 if !log.warning.isEmpty {Text(log.warning).foregroundColor(.red).textSelection(.enabled)}
             }.padding(22)
         }.disabled(log.busy).frame(minWidth:890,minHeight:620)
@@ -226,6 +332,14 @@ final class Launcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var item: NSStatusItem!
     let log = Journal()
     @MainActor static func main() {
+        if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--vision-ocr" {
+            exit(Worker.visionOCR(CommandLine.arguments[2]))
+        }
+        if CommandLine.arguments.contains("--vault-smoke-test") {
+            do {try Worker.vaultSmoke()}
+            catch {fputs(error.localizedDescription + "\n",stderr);exit(1)}
+            return
+        }
         if CommandLine.arguments.contains("--smoke-test") {
             do { try Worker.smokeTest() }
             catch { fputs(error.localizedDescription + "\n",stderr); exit(1) }
@@ -238,6 +352,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         withExtendedLifetime(owner) {app.run()}
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.activate(ignoringOtherApps:true)
+        guard Worker.askForStore() else {NSApp.terminate(nil);return}
         window = NSWindow(contentRect:NSRect(x:0,y:0,width:1040,height:720),
             styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
         window.isReleasedWhenClosed = false
@@ -256,15 +372,37 @@ final class Launcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle:"打开时间线",action:#selector(show),keyEquivalent:"").target = self
         menu.addItem(withTitle:log.paused ? "恢复自动采集" : "暂停自动采集",action:#selector(pause),keyEquivalent:"").target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle:"退出 LifeLog Local",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q").target = NSApp
+        menu.addItem(withTitle:"退出并锁定 LifeLog Local",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q").target = NSApp
     }
     @objc func show() {
+        guard window != nil && Worker.vaultID != nil else {return}
+        log.loginState()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps:true)
     }
     @objc func pause() {log.pause()}
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool) -> Bool {show();return true}
     func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
-        log.finish() ? .terminateNow : .terminateCancel
+        guard Worker.vaultID != nil else {return .terminateNow}
+        if log.busy {
+            let alert=NSAlert()
+            alert.messageText="正在处理本机数据"
+            alert.informativeText="请等当前操作结束，再退出并锁定资料库。"
+            alert.runModal()
+            return .terminateCancel
+        }
+        guard log.finish() else {return .terminateCancel}
+        do {
+            try Worker.closeVault()
+            return .terminateNow
+        } catch {
+            let alert=NSAlert()
+            alert.messageText="加密卷还没有锁定"
+            alert.informativeText=error.localizedDescription
+            alert.addButton(withTitle:"返回并处理")
+            alert.runModal()
+            log.reconcile()
+            return .terminateCancel
+        }
     }
 }

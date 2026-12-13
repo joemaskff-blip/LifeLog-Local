@@ -133,7 +133,7 @@ with L.database(Path(sys.argv[2])) as db:
             with L.database(other) as db:
                 self.assertEqual(len(L.receipts(db)),1)
                 self.assertEqual(L.audit(db,other)['faults'],1)
-                self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],2)
+                self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],3)
 del BaseCases
 
 class Restore(unittest.TestCase):

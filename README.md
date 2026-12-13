@@ -4,7 +4,7 @@
 
 LifeLog Local turns small event files into a searchable timeline on your Mac. It works offline and needs no account, AI service or background server. A SwiftUI menu bar app runs a Python worker on demand. The current interface and daily reports are in Simplified Chinese.
 
-**Source preview · 0.2.0.** This is an early project. Try the synthetic demo first. A successful build checks the packaged worker with temporary data. It does not test your iCloud setup, app tracking or OCR accuracy.
+**Source preview · 0.4.0.** This preview adds an encrypted Mac vault, review before import, queue recovery, and offline trade history import. Try the synthetic demo first. A successful build checks the packaged worker with temporary data. It does not test your iCloud setup, app tracking or OCR accuracy.
 
 ## Try a day in a temporary folder
 
@@ -23,7 +23,7 @@ Expect ten new events on the first scan and zero on replay. The last command pri
 
 ## Build the Mac app
 
-Use macOS 13 or later, Apple Command Line Tools with Swift 5.9 or newer, and a working `/usr/bin/python3` with SQLite. No pip packages are required.
+Use macOS 13 or later, Apple Command Line Tools with Swift 5.9 or newer, and a working `/usr/bin/python3` 3.9+ with SQLite 3.24 or newer. No pip packages are required.
 
 ```sh
 zsh Start.command --diagnose
@@ -33,18 +33,19 @@ open build/LifeLog.app
 
 The script runs tests, builds and ad-hoc signs a local app, then checks it in an isolated temporary directory. It is not a notarized distribution. Review the code before building. Do not disable system protections. To remove it, quit from the menu bar and remove the build directory. Data is kept separately.
 
-## What it records
+## First run and upgrades
 
-- Select a dedicated inbox. LifeLog reads the top level, keeps originals in place and stores verified copies by SHA-256. Files can arrive late or in a different order.
-- Turn on foreground application logging only if desired. Excluded app names affect Mac tracking. They do not redact phone screenshots.
-- Write a note or run Apple Vision on a selected image. Search for multiple terms separated by spaces. Dates are displayed in UTC+8.
-- Check missing or damaged originals with a resumable audit. Recheck the source folder to repair copies if the matching original still exists. A changed file with the same name is kept for review.
-- Make a snapshot and test restoration in a fresh directory. The application never silently replaces the active store.
+Create a passphrase with at least 12 characters and keep it safe. There is no password recovery. The Mac app stores records inside an AES-256 encrypted, growing APFS disk image under `~/Library/Application Support/LifeLog Local Vault/` with a 32 GiB capacity. **Upgrading from 0.2.0 creates a fresh vault.** Your older plaintext directory at `~/Library/Application Support/LifeLog Local/` remains unchanged. Back it up separately.
 
-## Privacy and limits
+1. Choose a dedicated inbox. The app reads the top level and leaves originals in place. New images, audio, shares and notifications go to review by default. Review rules can miss secrets. Use synthetic events first.
+2. Enable foreground app tracking and on-demand Apple Vision OCR separately. Exclusions affect Mac tracking only. The app estimates foreground time from paired events and shows dates in UTC+8. Audio transcription has no active engine. Trade history uses a normalized [offline CSV](FORMAT.md) only.
+3. Pause collection or retry quarantined batches from the app. Audit stored copies by digest and recheck the inbox to repair from matching originals. Media checks cannot establish that every frame will decode. An abrupt exit can lose events still in memory.
+4. Create an encrypted backup and copy it to a separate secure drive. Restore only trusted snapshots to a new directory. Check the restored data before relying on a backup.
 
-Data lives in `~/Library/Application Support/LifeLog Local/`. Keep this directory outside Git and any synced folder. The database, attachments, exports and snapshots have **no application-level encryption**. A synced inbox may send files to your storage provider. Never use a whole photo library, personal cloud root or chat archive as the inbox. Daily exports include the entire selected day, even when search is active.
+## Privacy boundaries
 
-Foreground time is an estimate. Unpaired events stay uncertain. An image's modification time can differ from its capture time. A crash can lose Mac events still in the in-memory batch. Media checks verify headers and bytes, not complete decoding. Keep an independent backup. Only restore snapshots you trust.
+Use the menu bar command **退出并锁定 LifeLog Local** and verify that the volume detaches. Closing a window, sleep or a forced quit can leave the vault accessible. Inbox originals, preferences such as folder paths, and files copied out of the volume remain outside its protection. Cloud folders may sync independently. Exports include the entire selected day even while search filters are active.
+
+The CLI example above uses a **plaintext** temporary store. Add `--review-media` to `scan` to enable the extra intake review. Never point sample commands at a real vault. Real-device sync delays, sleep, permissions and sustained resource use still need manual testing.
 
 [MIT license](LICENSE)

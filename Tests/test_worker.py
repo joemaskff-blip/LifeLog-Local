@@ -20,7 +20,7 @@ class Tests(unittest.TestCase):
     def put(self,name,content):
         p=self.inbox/name
         p.write_bytes(content if isinstance(content,bytes) else content.encode())
-        os.utime(p,(time.time()-6,)*2)
+        os.utime(p,(T/1000,)*2)  # Keep screenshot mtimes on the queried Beijing day.
         return p
     def add(self,t,kind='open',app='示例相册',suffix='',body=None):
         tag=L.local(t).strftime(L.FORMAT)[:-3]
@@ -38,10 +38,10 @@ class Tests(unittest.TestCase):
         row=self.rows()['rows'][0]
         self.assertEqual((row['app'],row['when']),('示例相册','2025-01-15T19:02:03.456+08:00'))
     def test_chinese_formats(self):
-        self.add(T+3180830,body="示例相册 |打开|2025年1月15日 19:53")
-        self.add(T+3395203,body="示例相册 |打开|2025年1月15日 星期三 19:56:35 +0800")
+        self.add(T+240830,body="示例相册 |打开|2025年1月15日 19:04")
+        self.add(T+365203,body="示例相册 |打开|2025年1月15日 星期三 19:06:05 +0800")
         self.scan()
-        self.assertEqual([x['at'] for x in self.rows()['rows']],[T+3395203,T+3180830])
+        self.assertEqual([x['at'] for x in self.rows()['rows']],[T+365203,T+240830])
         self.assertEqual(L.parse_date("2025-01-15 11:00:00 +0000")[0],T)
     def test_rescan_after_rename(self):
         a=self.add(T);self.assertEqual(self.scan()['added'],1)
@@ -129,17 +129,19 @@ class Tests(unittest.TestCase):
         self.assertNotIn('<img src=x',(dest/'Timeline.html').read_text())
         self.assertEqual(json.loads((dest/'events.jsonl').read_text())['body'],note['body'])
         self.assertFalse((dest/'INCOMPLETE').exists())
-    def test_ocr_protocol(self):
+    def test_legacy_ocr_is_still_searchable(self):
         self.put("IMG_11.png",PNG);self.put("IMG_12.png",PNG)
         self.call("scan","--inbox",str(self.inbox))
-        a=self.call("next")
-        self.call("ocr",data=json.dumps(dict(id=a['id'],content="合成识别结果")) )
-        self.assertNotEqual(self.call("next")['id'],a['id'])
-        self.assertEqual(len(self.call('list','--query','--all-days',data='识别')['rows']),1)
+        item=self.call("list","--all-days")["rows"][0]["id"]
+        self.db.execute("INSERT INTO texts VALUES(?,?,?)",(item,"合成识别结果","Apple Vision"))
+        self.db.commit()
+        self.call("ocr-control","--ocr-control","resume")
+        rows=self.call("list","--query","--all-days",data="合成 识别")["rows"]
+        self.assertEqual([(r["id"], r["recognized"]) for r in rows],[(item,"合成识别结果")])
         self.assertEqual(len(list((self.home/'Objects').rglob('*.png'))),1)
     def test_notify_voice_share(self):
         self.put('notify_20250115_190000_001.txt','示例通信|通知触发|2025-01-15 19:00:00.001')
-        self.put('voice_20250115_190000_003.m4a',b'\x00\x00\x00\x20ftypM4A ')
+        self.put('voice_20250115_190000_003.m4a',(ROOT/'examples/Phone-synthetic-tone.m4a').read_bytes())
         self.put('share_20250115_190000_002.txt','https://example.org/')
         self.assertEqual(self.scan()['added'],3)
         self.assertEqual(self.rows()['coverage'],0)
@@ -152,4 +154,4 @@ class Tests(unittest.TestCase):
     def test_empty_day(self):
         self.assertEqual(self.rows()['total'],0)
         dest=Path(L.export_day(self.db,self.home,DAY)['output'])
-        self.assertIn('没有观测到事件',(dest/'Daily.md').read_text())
+        self.assertIn('成交情况未知',(dest/'Daily.md').read_text())

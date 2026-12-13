@@ -53,3 +53,9 @@ Daily.md
 Timeline.html
 sessions.json
 snapshot.json
+
+*.sparsebundle/
+*.sparseimage
+*.sha256
+Checkpoints/
+*.dmg.*

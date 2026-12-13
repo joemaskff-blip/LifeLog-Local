@@ -1,14 +1,14 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
-import Vision
+import UniformTypeIdentifiers
 
 struct Entry: Decodable, Identifiable {
     let id, device, label, kind, app, when, body, path, flags, origin, source: String
-    let recognized: String?
+    let recognized, method, ocr_state, ocr_problem, transcript: String?
     let digest: String?
     let received: String
     var detail: String {
-        if let t = recognized, !t.isEmpty { return t }
         if ["open","close"].contains(kind) { return "" }
         return body
     }
@@ -21,12 +21,56 @@ struct Audit: Decodable {
     let active: Bool
     let finished: Int?
 }
+struct Review: Decodable, Identifiable {
+    let path, token: String
+    var id: String {token}
+}
+struct TradingSummary: Decodable {
+    let observed_app: Bool
+    let sources: [TradingSource]
+}
+struct TradingSource: Decodable, Identifiable {
+    let source: String
+    let imported_deals: Int
+    let total_deals: Int?
+    var id: String {source}
+}
 struct Report: Decodable {
+    let trading: TradingSummary
+    let usedBytes, reviewCount, heldBatches: Int
+    let reviews: [Review]
     let day: String, rows: [Entry], more: Bool, coverage: Int, stats: [Stat], counts: [String:Int]
     let audit: Audit
+    let ocrPaused: Bool
     let conflicts: Int
     let lastReceipt: String?
     let problems: [Problem], issues: [Issue], problemCount: Int, unpaired: Int, total: Int
+}
+struct OCRResult: Decodable {
+    let state: String
+    let problem: String?
+    let has_text: Bool?
+    var message: String {
+        switch state {
+        case "paused": return "已加入识别队列。启用图片识别后，再点这张图运行。"
+        case "done": return (has_text ?? true) ? "已在本机识别，文字可以搜索" : "识别完成，未发现文字"
+        case "running": return "识别任务未释放，请稍后再试"
+        case "interrupted": return "这次识别未写入，请稍后再试"
+        default:
+            if let problem = problem {return ocrIssue(problem) + "。原图保留。"}
+            return "识别在等待，请稍后重试"
+        }
+    }
+}
+func ocrIssue(_ code: String) -> String {
+    switch code {
+    case "too_large": return "图片或识别结果超出单次限制"
+    case "unreadable": return "原件无法读取或校验不符"
+    case "missing": return "归档原件缺失"
+    case "permission": return "没有读取原件的权限"
+    case "interrupted": return "上次任务中断"
+    default: return "本机识别失败，可稍后重试"
+    }
 }
 struct Scan: Decodable { let added, remaining: Int; let changed: Bool }
 struct Export: Decodable { let output: String; let missing: Int? }
@@ -58,15 +102,19 @@ extension ISO8601DateFormatter {
 }
 enum Worker {
     static var testBase: URL?
-    static var base: URL { testBase ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/LifeLog Local") }
+    static var base: URL { testBase ?? liveStore }
     static let queue = DispatchQueue(label: "LifeLogLocal.serial", qos: .utility)
     @discardableResult static func call(_ command: String, _ args: [String] = [], input: Data = Data(), home: URL? = nil) throws -> Data {
+        let control = ["vault-create","vault-lock","vault-open"].contains(command)
+        if !control {try checkStore()}
+        let sealed = !control && testBase == nil ? ["--vault-id",vaultID ?? ""] : []
         let p = Process(), out = Pipe(), err = Pipe(), source = Pipe()
         guard let script = Bundle.main.url(forResource:"lifelog", withExtension:"py") else {
             throw Failure(message:"找不到数据程序，请重新构建。")
         }
         p.executableURL = URL(fileURLWithPath:"/usr/bin/python3")
-        p.arguments = ["-X","utf8","-I","-B",script.path,command,"--home",(home ?? base).path] + args
+        p.arguments = ["-X","utf8","-I","-B",script.path,command,"--home",(home ?? base).path] + args + sealed
+        if control {p.currentDirectoryURL = URL(fileURLWithPath:"/")}
         p.standardInput = source; p.standardOutput = out; p.standardError = err
         try p.run()
         do {
@@ -85,21 +133,39 @@ enum Worker {
     static func save(_ events: [Event]) throws {
         if !events.isEmpty { try call("log",input:JSONEncoder().encode(events)) }
     }
-    static func ocr(_ row: Entry) throws {
-        let task = VNRecognizeTextRequest()
-        task.recognitionLevel = .accurate
-        task.recognitionLanguages = ["zh-Hans","en-US"]
-        task.usesLanguageCorrection = true
-        try VNImageRequestHandler(url:URL(fileURLWithPath:row.path),options:[:]).perform([task])
-        let text = (task.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator:"\n")
-        guard !text.isEmpty else {throw Failure(message:"未识别到文字，可打开原图核对。")}
-        try call("ocr",input:JSONEncoder().encode(["id":row.id,"content":text]))
+    static func ocr(_ row: Entry) throws -> OCRResult {
+        let args = ["--item",row.id] + (row.ocr_state == "failed" ? ["--restart"] : [])
+        return try JSONDecoder().decode(OCRResult.self,from:call("ocr-run",args))
     }
 }
 
 final class Journal: NSObject, ObservableObject {
+    @Published var atLogin = false
+    @Published var loginMessage = ""
+    @Published var idleMinutes = UserDefaults.standard.integer(forKey:"idleMinutes") {
+        didSet {
+            UserDefaults.standard.set(idleMinutes,forKey:"idleMinutes")
+            reconcile()
+        }
+    }
+    @Published var idle = false
+    func loginState() {
+        let state = SMAppService.mainApp.status
+        atLogin = state == .enabled || state == .requiresApproval
+        loginMessage = state == .requiresApproval ? "请在系统设置的登录项中允许 LifeLog。" : ""
+    }
+    func setLogin(_ enable: Bool) {
+        do {
+            if enable {try SMAppService.mainApp.register()}
+            else {try SMAppService.mainApp.unregister()}
+            loginState()
+        } catch {
+            loginState()
+            loginMessage = "登录项设置失败，请检查应用位置及系统设置。"+error.localizedDescription
+        }
+    }
     @Published var report: Report?
-    @Published var inbox = UserDefaults.standard.string(forKey:"phoneFolder") ?? ""
+    @Published var inbox = UserDefaults.standard.string(forKey:"vaultPhoneFolder") ?? ""
     @Published var date = Date()
     @Published var query = ""
     @Published var draft = ""
@@ -111,10 +177,16 @@ final class Journal: NSObject, ObservableObject {
     @Published var conflictsOnly = false
     @Published var auditHeld = UserDefaults.standard.bool(forKey:"auditHeld")
     var lastAudit = Date.distantPast
+    @Published var reviewMedia = (UserDefaults.standard.object(forKey:"reviewMedia") as? Bool) ?? true {
+        didSet {UserDefaults.standard.set(reviewMedia,forKey:"reviewMedia")}
+    }
+    @Published var cap = UserDefaults.standard.integer(forKey:"archiveCapMiB") {
+        didSet {UserDefaults.standard.set(cap,forKey:"archiveCapMiB")}
+    }
     @Published var reserve = (UserDefaults.standard.object(forKey:"reserveMiB") as? Int) ?? 512 {
         didSet {UserDefaults.standard.set(reserve,forKey:"reserveMiB")}
     }
-    @Published var excluded = UserDefaults.standard.string(forKey:"excludedApps") ?? "Bitwarden,1Password,Passwords,密码,Keychain Access,钥匙串访问,Wallet" {
+    @Published var excluded = UserDefaults.standard.string(forKey:"excludedApps") ?? "Bitwarden,1Password,Passwords,密码,Keychain Access,钥匙串访问,支付宝" {
         didSet {UserDefaults.standard.set(excluded,forKey:"excludedApps"); reconcile()}
     }
     func isExcluded(_ name: String) -> Bool {
@@ -123,20 +195,73 @@ final class Journal: NSObject, ObservableObject {
                 .caseInsensitiveCompare(name) == .orderedSame
         }
     }
-    @Published var tracking = UserDefaults.standard.bool(forKey:"watchApps")
+    @Published var tracking = UserDefaults.standard.bool(forKey:"vaultWatchApps")
     @Published var offset = 0
-    var current = "", pending = [Event](), inflight = [Event]()
+    var current = "", pending = [Event]()
+    var needsDrain = true
+    var retryDrain = Date.distantPast
+    @Published var blockedBatches = 0
+    @Published var queueWarning = ""
+    func holdBlocked() {
+        let a = NSAlert()
+        a.messageText = "隔离无法写入的批次？"
+        a.informativeText = "先把原始字节保存到加密库，再解除队列阻塞。隔离项会随备份保留，不会计入时间线或日报。"
+        a.addButton(withTitle:"隔离并保留")
+        a.addButton(withTitle:"取消")
+        if a.runModal() == .alertFirstButtonReturn {refresh(recovery:"hold-batches")}
+    }
+    func selfCheck() {
+        guard !busy else {return}
+        busy=true;warning=""
+        Worker.queue.async {
+            var ok=false
+            if let url=Bundle.main.executableURL {
+                let task=Process()
+                task.executableURL=url
+                task.arguments=["--smoke-test"]
+                task.standardInput=FileHandle.nullDevice
+                task.standardOutput=FileHandle.nullDevice
+                task.standardError=FileHandle.nullDevice
+                do {try task.run();task.waitUntilExit();ok=task.terminationStatus==0} catch {}
+            }
+            let passed=ok
+            DispatchQueue.main.async {
+                self.busy=false
+                if passed {self.status="自检通过 · 合成收件、识别、备份与恢复正常"}
+                else {self.warning="隔离自检失败，请检查 Apple 命令行工具及可用空间。"}
+            }
+        }
+    }
+    @discardableResult func record(_ actions: [Event]) -> Bool {
+        if actions.isEmpty {return true}
+        do {
+            try Worker.stage(actions)
+            needsDrain = true
+            return true
+        } catch {
+            queueWarning = "未能持久保存，请重试。"+error.localizedDescription
+            return false
+        }
+    }
+    func capture(_ actions: [Event]) {
+        if !record(actions) {pending.append(contentsOf:actions)}
+    }
     var blockers = Set<String>()
     var lastScan = Date.distantPast, day = dayKey(Date())
     var timer: Timer?
     func start() {
+        loginState()
+        let signals = DistributedNotificationCenter.default()
+        for key in ["com.apple.screenIsLocked","com.apple.screenIsUnlocked"] {
+            signals.addObserver(self,selector:#selector(observe(_:)),name:Notification.Name(key),object:nil)
+        }
         let n = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.willSleepNotification,
             NSWorkspace.didWakeNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification,
             NSWorkspace.sessionDidResignActiveNotification,NSWorkspace.sessionDidBecomeActiveNotification] {
             n.addObserver(self,selector:#selector(observe(_:)),name:name,object:nil)
         }
-        if tracking && !paused { pending.append(Event("gap","","开始新一轮记录")); reconcile() }
+        if tracking && !paused { capture([Event("gap","","开始新一轮记录，之前的未配对时段未知")]); reconcile() }
         refresh(scan: !paused && !inbox.isEmpty, automatic:true)
         timer = Timer.scheduledTimer(withTimeInterval:12,repeats:true) { [weak self] _ in self?.tick() }
         timer?.tolerance = 2
@@ -144,6 +269,8 @@ final class Journal: NSObject, ObservableObject {
     @objc private func observe(_ n: Notification) {
         if !Thread.isMainThread {DispatchQueue.main.async {self.observe(n)};return}
         switch n.name {
+        case Notification.Name("com.apple.screenIsLocked"): blockers.insert("lock")
+        case Notification.Name("com.apple.screenIsUnlocked"): blockers.remove("lock")
         case NSWorkspace.willSleepNotification: blockers.insert("sleep")
         case NSWorkspace.didWakeNotification: blockers.remove("sleep")
         case NSWorkspace.screensDidSleepNotification: blockers.insert("screen")
@@ -155,16 +282,21 @@ final class Journal: NSObject, ObservableObject {
         reconcile()
     }
     func reconcile() {
-        let candidate = tracking && !paused && blockers.isEmpty ? (NSWorkspace.shared.frontmostApplication?.localizedName ?? "") : ""
+        let inactive = tracking && !paused && blockers.isEmpty && idleMinutes > 0 &&
+            LifeLogIdleSeconds() >= Double(idleMinutes * 60)
+        if inactive != idle {idle = inactive}
+        let candidate = tracking && !paused && blockers.isEmpty && !inactive ? (NSWorkspace.shared.frontmostApplication?.localizedName ?? "") : ""
         let next = candidate.isEmpty || isExcluded(candidate) ? "" : candidate
         if next == current {return}
         let t = Int(Date().timeIntervalSince1970*1000)
-        if !current.isEmpty {pending.append(Event("close",current,time:t))}
-        if !next.isEmpty {pending.append(Event("open",next,time:t))}
+        var pair = [Event]()
+        if !current.isEmpty {pair.append(Event("close",current,time:t))}
+        if !next.isEmpty {pair.append(Event("open",next,time:t))}
+        capture(pair)
         current = next
     }
     func setTracking(_ enabled: Bool) {
-        tracking = enabled; UserDefaults.standard.set(enabled,forKey:"watchApps")
+        tracking = enabled; UserDefaults.standard.set(enabled,forKey:"vaultWatchApps")
         reconcile()
         if !busy {refresh()}
     }
@@ -175,16 +307,16 @@ final class Journal: NSObject, ObservableObject {
         if !busy {refresh(scan:!paused && !inbox.isEmpty)}
     }
     func tick() {
+        reconcile()
         if busy {return}
         let today = dayKey(Date())
         let changed = day != today && dayKey(date) == day
         if changed {date = Date(); offset = 0}
         day = today
-        reconcile()
         let due = !paused && !inbox.isEmpty && Date().timeIntervalSince(lastScan)>=60
         let check = !paused && !auditHeld && report?.audit.active == true &&
             Date().timeIntervalSince(lastAudit) >= 10
-        if due || !pending.isEmpty || changed || check {
+        if due || (needsDrain && Date() >= retryDrain) || (!pending.isEmpty && Date() >= retryDrain) || changed || check {
             refresh(scan:due,automatic:true,audit:check)
         }
     }
@@ -192,15 +324,15 @@ final class Journal: NSObject, ObservableObject {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
         panel.message = "请选择 iCloud 云盘中的 LifeLog 专用文件夹。该目录内可识别的图片也会复制到本机。"
-        panel.prompt = "接入此目录"
+        panel.prompt = "确认并开始扫描"
         if panel.runModal() == .OK, let url = panel.url {
             inbox = url.path
-            UserDefaults.standard.set(inbox,forKey:"phoneFolder")
+            UserDefaults.standard.set(inbox,forKey:"vaultPhoneFolder")
             refresh(scan:!paused)
         }
     }
     func disconnect() {
-        inbox = ""; UserDefaults.standard.removeObject(forKey:"phoneFolder")
+        inbox = ""; UserDefaults.standard.removeObject(forKey:"vaultPhoneFolder")
         status = "已断开手机目录，本机历史保留"
     }
     func toggleAudit() {
@@ -218,6 +350,48 @@ final class Journal: NSObject, ObservableObject {
         allDays = conflictsOnly
         refresh()
     }
+    func review(_ row: Review,approve: Bool) {
+        if !paused && !inbox.isEmpty {refresh(decision:row,approve:approve)}
+    }
+    func encrypted(restore: Bool) {
+        var image: URL?
+        if restore {
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = false
+            panel.allowedContentTypes = [.diskImage]
+            panel.message = "仅选择自己生成的可信 LifeLog.dmg，恢复到独立的新目录。"
+            guard panel.runModal() == .OK, let url = panel.url else {return}
+            image = url
+        }
+        let alert = NSAlert()
+        alert.messageText = restore ? "打开加密备份" : "创建加密备份"
+        alert.informativeText = restore ? "恢复到加密卷内独立目录，当前库保持不变。" : "口令至少 12 个字符，请妥善保管。程序不保存口令，遗失后无法恢复。"
+        let box = NSStackView()
+        box.orientation = .vertical
+        box.frame = NSRect(x:0,y:0,width:300,height:restore ? 30 : 68)
+        let first = NSSecureTextField(frame:NSRect(x:0,y:0,width:300,height:24))
+        let second = NSSecureTextField(frame:first.frame)
+        first.placeholderString = "备份口令"
+        second.placeholderString = "再次输入"
+        box.addArrangedSubview(first)
+        first.widthAnchor.constraint(equalToConstant:300).isActive = true
+        if !restore {
+            box.addArrangedSubview(second)
+            second.widthAnchor.constraint(equalToConstant:300).isActive = true
+        }
+        alert.accessoryView = box
+        alert.window.initialFirstResponder = first
+        alert.addButton(withTitle:restore ? "恢复到新目录" : "创建备份")
+        alert.addButton(withTitle:"取消")
+        guard alert.runModal() == .alertFirstButtonReturn else {return}
+        let secret = first.stringValue
+        guard !secret.isEmpty, restore || (secret.count >= 12 && secret.utf8.elementsEqual(second.stringValue.utf8)) else {
+            warning = "请检查口令长度，两次输入须一致。"
+            return
+        }
+        first.stringValue = ""; second.stringValue = ""
+        refresh(export:restore ? nil : "seal",snapshot:image,passphrase:Data(secret.utf8))
+    }
     func recover() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -230,20 +404,34 @@ final class Journal: NSObject, ObservableObject {
     func submit() {
         let text = draft.trimmingCharacters(in:.whitespacesAndNewlines)
         if text.isEmpty || busy {return}
-        if text.count>20000 {warning="单条随记请控制在两万字以内";return}
-        pending.append(Event("note","随记",text))
+        if text.count>20000 || text.unicodeScalars.count>100000 {warning="单条随记请控制在两万字以内";return}
+        guard record([Event("note","随记",text)]) else {return}
         draft = ""; query = ""; conflictsOnly = false; offset = 0; date = Date()
         refresh()
     }
     func refresh(scan: Bool = false, image: Entry? = nil, export: String? = nil, verify: Bool = false,
-                 automatic: Bool = false, audit: Bool = false, snapshot: URL? = nil) {
+                 automatic: Bool = false, audit: Bool = false, snapshot: URL? = nil,
+                 passphrase: Data = Data(), decision: Review? = nil, approve: Bool = false,
+                 ocrPause: Bool? = nil, recovery: String? = nil) {
         guard !busy else {return}
         busy = true; warning = ""
         let folder = inbox, q = query.trimmingCharacters(in:.whitespacesAndNewlines), key = dayKey(date)
-        let reserved = String(reserve)
-        let previous = automatic && scan && !audit && pending.isEmpty && report?.day == key ? report : nil
-        let batch = pending
-        inflight = batch; pending = []
+        let safeOptions = ["--inbox",folder,"--reserve-mib",String(reserve),"--cap-mib",String(cap)]
+        let protect = reviewMedia
+        if !pending.isEmpty {
+            if record(pending) {pending = []}
+            else {
+                retryDrain = Date().addingTimeInterval(60)
+                if export != nil {
+                    busy = false
+                    warning = "仍有未落盘事件，暂不能导出或备份。"
+                    return
+                }
+            }
+        }
+        let flush = needsDrain
+        needsDrain = false
+        let previous = automatic && scan && !audit && !flush && report?.day == key ? report : nil
         var options = ["--day",key,"--offset",String(offset)]
         if allDays {options.append("--all-days")}
         if conflictsOnly {options.append("--conflicts")}
@@ -252,13 +440,28 @@ final class Journal: NSObject, ObservableObject {
         if audit {lastAudit = Date()}
         if scan {lastScan = Date()}
         Worker.queue.async {
-            var saved = false, msg = "", failure = ""
+            var saved = false, msg = "", failure = "", blocked: Int?
             var result: Report?, output: URL?
             do {
-                try Worker.save(batch); saved = true
-                if !batch.isEmpty {msg = "本机新增 \(batch.count) 条"}
+                do {
+                    if let operation = recovery {
+                        try Worker.call(operation)
+                        msg = operation == "hold-batches" ? "已隔离异常记录" : "已重试，未恢复的批次仍保留"
+                    }
+                    let count = flush || recovery != nil ? try Worker.drain() : 0
+                    if flush || recovery != nil {blocked=0}
+                    saved = true
+                    if count > 0 {msg = "本机新增 \(count) 条"}
+                } catch {
+                    // Keep independent phone collection, repair and restore available.
+                    // Never present an incomplete export as a successful one.
+                    if let issue=error as? Worker.Blocked {blocked=issue.count}
+                    if export != nil {throw error}
+                    failure = error.localizedDescription
+                }
                 if scan && !folder.isEmpty {
-                    var params = ["--inbox",folder,"--reserve-mib",reserved]
+                    var params = safeOptions
+                    if protect {params.append("--review-media")}
                     if verify {params += ["--verify","--limit","0"]}
                     else if automatic {params.append("--auto")}
                     let s = try JSONDecoder().decode(Scan.self,from:Worker.call("scan",params))
@@ -266,33 +469,46 @@ final class Journal: NSObject, ObservableObject {
                     let stamp = String(ISO8601DateFormatter.beijingTime().string(from:Date()).dropFirst(11).prefix(8))
                     msg = "\(stamp) 已扫描 · 新增 \(s.added) 条" + (s.remaining>0 ? " · 余 \(s.remaining) 条待收" : "")
                 }
+                if let row = decision {
+                    let action = approve ? "approve" : "skip"
+                    try Worker.call("decide",safeOptions + ["--token",row.token,"--decision",action])
+                    msg = approve ? "已批准该版本" : "已跳过该版本，来源文件保留"
+                }
                 if audit {
                     let a = try JSONDecoder().decode(Audit.self,from:Worker.call("audit",["--limit","32"]))
                     msg = "巡检 \(a.done)/\(a.total) · 异常 \(a.faults) 件"
                 }
                 if let src = snapshot {
                     let dest = Worker.base.appendingPathComponent("Restored-" + UUID().uuidString)
-                    let data = try Worker.call("restore",["--snapshot",src.path],home:dest)
+                    let data = try Worker.call(passphrase.isEmpty ? "restore" : "unseal",["--snapshot",src.path],input:passphrase,home:dest)
                     let ex = try JSONDecoder().decode(Export.self,from:data)
                     output = URL(fileURLWithPath:ex.output)
                     msg = "恢复校验通过，已打开独立副本。当前库未切换"
                 }
-                if let row = image {try Worker.ocr(row); msg = "已在本机识别，文字可以搜索"}
-                if let action = export {
-                    let ex = try JSONDecoder().decode(Export.self,from:Worker.call(action,["--day",key]))
-                    output = URL(fileURLWithPath:ex.output)
-                    msg = action == "backup" ? "备份校验通过" : "已导出 \(key) 全日记录 · 缺失原件 \(ex.missing ?? 0) 件"
+                if let pause = ocrPause {
+                    try Worker.call("ocr-control",["--ocr-control",pause ? "pause" : "resume"])
+                    msg = pause ? "图片识别已暂停" : "已启用按需识别，不会自动处理归档"
                 }
-            } catch {failure = error.localizedDescription}
+                if let row = image {msg = try Worker.ocr(row).message}
+                if let action = export {
+                    let ex = try JSONDecoder().decode(Export.self,from:Worker.call(action,["--day",key],input:passphrase))
+                    output = URL(fileURLWithPath:ex.output)
+                    msg = action == "seal" ? "备份已校验，请另存到安全介质" : action == "backup" ? "备份校验通过" : "已导出 \(key) 全日记录 · 缺失原件 \(ex.missing ?? 0) 件"
+                }
+            } catch {failure += " " + error.localizedDescription}
             do {
                 if result == nil {
                     result = try JSONDecoder().decode(Report.self,from:Worker.call("list",args,input:Data(q.utf8)))
                 }
             } catch {failure += " " + error.localizedDescription}
-            let delivery = (saved,msg,failure,result,output)
+            let delivery = (saved,msg,failure,result,output,blocked)
             DispatchQueue.main.async {
-                self.inflight = []
-                if !delivery.0 {self.pending.insert(contentsOf:batch,at:0)}
+                if let n=delivery.5 {self.blockedBatches=n}
+                if !delivery.0 {
+                    self.needsDrain = true
+                    self.retryDrain = Date().addingTimeInterval(60)
+                }
+                else if self.pending.isEmpty && self.draft.isEmpty {self.queueWarning = ""}
                 if !delivery.1.isEmpty {self.status = delivery.1}
                 self.warning = delivery.2
                 if let r = delivery.3 {self.report = r}
@@ -303,12 +519,25 @@ final class Journal: NSObject, ObservableObject {
         }
     }
     func finish() -> Bool {
+        if !draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+            let choice=NSAlert()
+            choice.messageText="还有未保存的随记"
+            choice.addButton(withTitle:"返回编辑")
+            choice.addButton(withTitle:"放弃草稿并退出")
+            if choice.runModal() != .alertSecondButtonReturn {return false}
+        }
         let tail = current.isEmpty ? [] : [Event("close",current)]
-        let batch = inflight + pending + tail
-        do {try Worker.queue.sync {try Worker.save(batch)};return true}
+        do {
+            try Worker.stage(pending + tail)
+            needsDrain = true
+            pending = []
+            current = ""
+            try Worker.queue.sync { _ = try Worker.drain() }
+            return true
+        }
         catch {
             let a = NSAlert(); a.messageText = "有未写入的记录"; a.informativeText = error.localizedDescription
-            a.addButton(withTitle:"返回重试");a.addButton(withTitle:"放弃未保存记录并退出")
+            a.addButton(withTitle:"返回重试");a.addButton(withTitle:"退出，保留已落盘的队列")
             return a.runModal() == .alertSecondButtonReturn
         }
     }

@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as tmp:
             create(late if n%2 else phone,name,body.encode())
     for i in range(5):create(phone,'IMG_'+str(i)+'.png',PNG)
     for i in range(3):
-        create(late,'voice_'+stamp(T+i)+'.m4a',b'\0\0\0\x20ftypM4A '+bytes([i]))
+        create(late,'voice_'+stamp(T+i)+'.m4a',(Path(__file__).resolve().parents[1]/'examples/Phone-synthetic-tone.m4a').read_bytes())
         create(late,'share_'+stamp(T+i)+'.txt',('https://example.org/'+str(i)).encode())
     with L.database(local) as db:
         assert L.ingest(db,local,phone)['added']==27
@@ -53,4 +53,4 @@ with tempfile.TemporaryDirectory() as tmp:
         assert L.export_day(db,fresh,DAY)['missing']==0
         assert L.report(db,fresh,DAY)['counts']==report['counts']
     assert original==fingerprints()
-    print('PASS · 20 switches / 5 images / 3 audio headers / 3 URLs / 53 receipts / 0 duplicate events / 1 repaired object / restore')
+    print('PASS · 20 switches / 5 images / 3 synthetic M4A files / 3 URLs / 53 receipts / 0 duplicate events / 1 repaired object / restore')

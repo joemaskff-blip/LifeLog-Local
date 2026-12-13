@@ -17,7 +17,7 @@ A phone event gets a receipt after its bytes have been verified. A duplicate tim
 
 ## Maintenance commands
 
-Use the temporary store from the README. Quit the app before using a CLI on its store. Repeat the audit command while the result contains `"active": true`.
+Use the temporary store from the README. Keep CLI experiments separate from the Mac vault. CLI databases, exports and ordinary snapshots are plaintext. Repeat the audit command while the result contains `"active": true`.
 
 ```sh
 python3 -I -B Core/lifelog.py receipts --home "$STORE" --limit 25
@@ -28,3 +28,15 @@ python3 -I -B Core/lifelog.py restore --snapshot "$SNAP" --home "$DEST/Restored"
 ```
 
 Restoration refuses existing destinations, incomplete snapshots, invalid database hashes and corrupt objects. Checksums detect accidental damage. They do not authenticate a backup's origin. A snapshot excludes the original inbox, preferences, prior exports and unsaved events.
+
+## Offline trade history example
+
+Use a new temporary store for this synthetic CSV. Each timestamp has an explicit offset. Use an alias unrelated to an account number. The range starts at midnight and excludes the following midnight.
+
+```sh
+STORE="$(mktemp -d)"
+python3 -I -B Core/lifelog.py mt5-import --home "$STORE" --csv examples/MT5/Deals.csv --source demo --start 2025-01-14T00:00:00+08:00 --end 2025-01-15T00:00:00+08:00 --offset-basis broker_statement --complete-history
+python3 -I -B Core/lifelog.py mt5-day --home "$STORE" --day 2025-01-14
+```
+
+Expect two simulated deals. Declare complete history only for an interval fully covered by the export. Partial evidence leaves the daily total unknown. Observing a foreground trading app alone cannot establish a deal. No terminal connection or credentials are used.

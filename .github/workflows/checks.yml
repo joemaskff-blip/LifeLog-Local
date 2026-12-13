@@ -1,7 +1,7 @@
 name: Source checks
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -14,6 +14,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - run: sha256sum --check SHA256SUMS
       - run: python3 -I -B -m unittest discover -s Tests -v
       - run: python3 -B Tests/replay.py
       - run: python3 -B Tests/mixed_day.py
@@ -26,3 +27,4 @@ jobs:
         with:
           persist-credentials: false
       - run: zsh Start.command --build-only
+      - run: build/LifeLog.app/Contents/MacOS/LifeLog --vault-smoke-test

@@ -23,7 +23,7 @@ em{color:#9c591b}footer{margin-top:22px}
 <nav><input type="search" aria-label="搜索" placeholder="搜索这一天"><select aria-label="过滤类型"><option value="">全部记录</option><option value="open">打开</option><option value="close">关闭</option><option value="note">随记</option><option value="share">收藏</option><option value="image">图片</option><option value="voice">语音</option><option value="notify">通知</option><option value="gap">中断</option></select></nav>
 <small id="hint">北京时间 · 最新在前</small>
 <main>@@LIST@@</main>
-<footer>前台时长按配对区间合并估算。缺失时段保留为空白。</footer>
+<footer>前台时长按配对区间合并估算。缺失时段保留为空白。<br>交易历史（只读导入）：@@TRADE@@</footer>
 <script>
 const box=document.querySelector('input'),type=document.querySelector('select'),rows=Array.from(document.querySelectorAll('article'));
 function filter(){

@@ -15,7 +15,14 @@ extension Worker {
         try fm.setAttributes([.modificationDate:Date(timeIntervalSince1970:946684800)],ofItemAtPath:share.path)
         let decode = JSONDecoder()
         let entry = Event("note","随记","模拟随记")
-        try save([entry,entry])
+        try stage([entry])
+        try save([entry]) // Simulate interruption after commit, before acknowledgement.
+        try stage([entry])
+        guard try drain() == 0 else {throw Failure(message:"重复写入")}
+        let reopened = Event("gap","","合成重启")
+        try stage([reopened])
+        guard try drain() == 1, try drain() == 0 else {throw Failure(message:"断点重放失败")}
+        print("PASS · 本地持久队列、重复回执及重放")
         let first = try decode.decode(Scan.self,from:call("scan",["--inbox",phone.path]))
         let second = try decode.decode(Scan.self,from:call("scan",["--inbox",phone.path,"--auto"]))
         let audit = try decode.decode(Audit.self,from:call("audit"))
@@ -25,11 +32,31 @@ extension Worker {
         let target = root.appendingPathComponent("Restored")
         try call("restore",["--snapshot",backup.output],home:target)
         let copy = try decode.decode(Report.self,from:call("list",["--all-days"],home:target))
-        guard report.rows.count == 2, copy.rows.map({$0.id}) == report.rows.map({$0.id}),
+        guard report.rows.count == 3, copy.rows.map({$0.id}) == report.rows.map({$0.id}),
               first.added == 1, second.added == 0, audit.done == 1, audit.faults == 0,
               fm.fileExists(atPath:daily.output+"/Timeline.html") else {
             throw Failure(message:"程序包数据自检未通过")
         }
         print("PASS · 应用资源、收件、原件巡检、日报、备份及恢复")
+        // Generated black-on-white English word; contains no personal image or metadata.
+        guard let png = Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAeAAAACgCAAAAADxkOCRAAAAAnRSTlMAAHaTzTgAAANLSURBVHja7d3bdtowFABRq6v//8vqS0IcdLFUMDqaNfutruTQDHJcME7Kh8j+rH4AupeB4QwMZ2A4A8MZGM7AcAaGMzCcgeEMDGdgOAPDGRjOwHAGhjMwnIHhDAxnYDgDwxkYzsBwBoYzMJyB4QwMZ2A4A8MZGM7AcAaGMzCcgeEMDGdgOAPDGRjOwHAGhjMwnIHhDAxnYDgDwxkYzsBwBoYzMJyB4QwMZ2A4A8MZGM7AcH9XfNF0HMeRJ4ek9uD53/008AiqX3p0yq8Hu/RXU60InN4yZHpaHhzX22UayZXKP69rvGQF7yPVNg0ceyobFzU2cE9qbM2TM65m3ciTrLbUrJWmZ/Rm3Wq7Ffy5ZXDqkZ83pXwx4/Q4l3R92C3wSN/3PAceXU67y4+ttcKNk+28tPFugT+m1vc4JS4LN2Z8bVnV2J/BfbmoVRyuWwNGtt7PwHVf+WpZGoW/Z7RK5jWJDVw1+orJ4IzOvLsZuCd3N6fxGesYuGOiVpqe8SEGrrk63sbr2GTgFxTPg4DhDdw2f4QOyMAV17kCLtUGA78i7sJ92C1w6G9pxHW93WvRZeF8PaQ67ErEXPN2W8GaZGC47Q7RWwnwH2VXMNxuK3hoCTBOj96DuILte0IMrJPdDtF7CXBppSu4KfSLZsMM/EYRnxIGfsUGp3MG/i8R12qdgSs6F9X1ZwRk4BcMvo+1lIFrrhbkwHuWURi4Y35BxlvCBu5J3c15fMY6Bq7qHnFTb0a0wgau65xIp99DnmZEK2zgvvKmDI2+5YAY1gW+7/swuuexjxA+3Uep3TcXYz7xj72y8N2kN138OLznycsvc/oZVR5+qx8cTkc5ZfWK9u3Cpp9eo9dW5aMzpT3tVv4Mbmt/Jn/+L/r7u5EruCdPr8PcPCJ7p7uI8vyVr9XE617JTGFfRA1k/m6ztbuoLXrsBmbzJAvOwHAGhjMwnIHhDAxnYDgDwxkYzsBwBoYzMJyB4QwMZ2A4A8MZGM7AcAaGMzCcgeEMDGdgOAPDGRjOwHAGhjMwnIHhDAxnYDgDwxkYzsBwBoYzMJyB4QwMZ2A4A8MZGM7AcAaGMzCcgeEMDGdgOAPDGRjOwHAGhjMwnIHhDAxnYDgDw/0Di/RsXtpecocAAAAASUVORK5CYII=") else {
+            throw Failure(message:"识别自检图损坏")
+        }
+        let image = phone.appendingPathComponent("IMG_smoke.png")
+        try png.write(to:image)
+        try fm.setAttributes([.modificationDate:Date(timeIntervalSince1970:946684800)],ofItemAtPath:image.path)
+        try call("scan",["--inbox",phone.path])
+        let withImage = try decode.decode(Report.self,from:call("list",["--all-days"]))
+        guard withImage.ocrPaused, let imageRow = withImage.rows.first(where:{$0.kind == "image"}),
+              try ocr(imageRow).state == "paused" else {throw Failure(message:"识别默认暂停自检失败")}
+        try call("ocr-control",["--ocr-control","resume"])
+        let recognized = try ocr(imageRow)
+        let matches = try decode.decode(Report.self,from:call("list",["--query","--all-days"],input:Data("LIFELOG".utf8)))
+        guard recognized.state == "done", recognized.has_text == true,
+              let result = matches.rows.first(where:{$0.id == imageRow.id}),
+              result.body.isEmpty, result.method == "Apple Vision" else {
+            throw Failure(message:"程序包 Vision 识别自检未通过")
+        }
+        print("PASS · 本机 Vision、默认暂停、独立识别搜索")
     }
 }

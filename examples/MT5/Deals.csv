@@ -1,0 +1,3 @@
+deal_id,order_id,position_id,source_time,symbol,side,entry,volume,price
+1001,501,7701,2025-01-14T13:00:00.120+02:00,DEMO,buy,in,0.01,1.12345
+1002,502,7701,2025-01-14T14:05:00.345+02:00,DEMO,sell,out,0.01,1.12456

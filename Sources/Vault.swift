@@ -1,0 +1,135 @@
+import AppKit
+import Darwin
+
+extension Worker {
+    static var testVaultRoot: URL?
+    static var vaultRoot: URL {
+        testVaultRoot ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/LifeLog Local Vault")
+    }
+    static var liveStore: URL {vaultRoot.appendingPathComponent("Unlocked/Records")}
+    static var vaultID: String?
+    static var lockFD: Int32 = -1
+    struct Opened: Decodable { let identity: String }
+
+    static func checkStore() throws {
+        if testBase != nil {return}
+        var container = stat(), store = stat()
+        guard let identity = vaultID, !identity.isEmpty,
+              lstat(vaultRoot.path,&container)==0, lstat(liveStore.path,&store)==0,
+              container.st_dev != store.st_dev, (store.st_mode & S_IFMT) == S_IFDIR,
+              (try? String(contentsOf:liveStore.appendingPathComponent(".lifelog-id"),encoding:.ascii)) == identity
+        else {throw Failure(message:"加密卷未就绪。已停止读写，请重新打开 LifeLog。")}
+    }
+    static func closeVault() throws {
+        guard vaultID != nil else {return}
+        try call("vault-lock",home:vaultRoot)
+        vaultID = nil
+    }
+    static func askForStore() -> Bool {
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at:vaultRoot,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+            guard (try? fm.destinationOfSymbolicLink(atPath:vaultRoot.path)) == nil else {
+                throw Failure(message:"拒绝使用链接目录")
+            }
+            lockFD = Darwin.open(vaultRoot.appendingPathComponent("Session.lock").path,O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC,0o600)
+            guard lockFD >= 0, flock(lockFD, LOCK_EX | LOCK_NB)==0 else {
+                throw Failure(message:"请先退出另一个 LifeLog，或检查本机目录权限。")
+            }
+        } catch {
+            let a=NSAlert();a.messageText="无法打开本机资料库";a.informativeText=error.localizedDescription
+            a.runModal();return false
+        }
+        let image=vaultRoot.appendingPathComponent("LifeLog.sparsebundle")
+        let old=vaultRoot.deletingLastPathComponent().appendingPathComponent("LifeLog Local")
+        var reason=""
+        while true {
+            let create = !fm.fileExists(atPath:image.path)
+            let alert=NSAlert()
+            alert.messageText = create ? "创建本机加密资料库" : "解锁 LifeLog Local"
+            let setup = "请设置至少 12 个字符的口令。每次打开时输入一次。请妥善保管，遗失无法找回。"
+            let legacy = create && fm.fileExists(atPath:old.path) ? "\n检测到旧版目录。旧资料保留原样，新库不自动导入。" : ""
+            let intro = create ? setup : "解锁后开始运行。退出应用会尝试推出加密卷。"
+            alert.informativeText = intro + legacy + (reason.isEmpty ? "" : "\n\n"+reason)
+            let first=NSSecureTextField(frame:NSRect(x:0,y:0,width:320,height:26))
+            let again=NSSecureTextField(frame:first.frame)
+            first.placeholderString = "资料库口令"
+            again.placeholderString = "再次输入口令"
+            let box=NSStackView()
+            box.orientation = .vertical
+            box.frame=NSRect(x:0,y:0,width:320,height:create ? 68 : 32)
+            box.addArrangedSubview(first)
+            first.widthAnchor.constraint(equalToConstant:320).isActive=true
+            if create {
+                box.addArrangedSubview(again)
+                again.widthAnchor.constraint(equalToConstant:320).isActive=true
+            }
+            alert.accessoryView=box
+            alert.window.initialFirstResponder=first
+            alert.addButton(withTitle:create ? "创建并打开" : "解锁")
+            alert.addButton(withTitle:"退出")
+            guard alert.runModal() == .alertFirstButtonReturn else {return false}
+            let secret=first.stringValue
+            let equal=secret.utf8.elementsEqual(again.stringValue.utf8)
+            first.stringValue="";again.stringValue=""
+            guard !secret.isEmpty, secret.utf8.count<=1024, !create || (equal && secret.count>=12) else {
+                reason="请核对口令和长度，两次输入须完全相同。";continue
+            }
+            do {
+                let data=try call(create ? "vault-create" : "vault-open",input:Data(secret.utf8),home:vaultRoot)
+                vaultID=try JSONDecoder().decode(Opened.self,from:data).identity
+                try checkStore()
+                return true
+            } catch {
+                reason=error.localizedDescription
+                if vaultID != nil {try? closeVault()}
+            }
+        }
+    }
+}
+
+extension Worker {
+    // Synthetic-only integration test. Never use the real user vault or log secrets.
+    static func vaultSmoke() throws {
+        let fm=FileManager.default
+        let temp=fm.temporaryDirectory.appendingPathComponent("LifeLog-Vault-Test-"+UUID().uuidString)
+        try fm.createDirectory(at:temp,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+        testVaultRoot=temp.resolvingSymlinksInPath()
+        let key=Data(UUID().uuidString.utf8)
+        let backupKey=Data(UUID().uuidString.utf8)
+        let decode=JSONDecoder()
+        defer {
+            try? closeVault()
+            // Do not recursively delete a live mount if cleanup ever fails.
+            if !fm.fileExists(atPath:liveStore.path) && vaultID == nil {
+                try? fm.removeItem(at:vaultRoot.appendingPathComponent("LifeLog.sparsebundle"))
+                try? fm.removeItem(at:vaultRoot.appendingPathComponent("Identity"))
+                _ = rmdir(vaultRoot.appendingPathComponent("Unlocked").path)
+                _ = rmdir(vaultRoot.path)
+            }
+            testVaultRoot=nil
+        }
+        let setup=try call("vault-create",input:key,home:vaultRoot)
+        vaultID=try decode.decode(Opened.self,from:setup).identity
+        try checkStore()
+        try stage([Event("note","随记","测试加密库")])
+        guard try drain()==1 else {throw Failure(message:"加密卷队列测试失败")}
+        let snapshot=try decode.decode(Export.self,from:call("seal",input:backupKey))
+        let restored=liveStore.appendingPathComponent("Restored-test")
+        try call("unseal",["--snapshot",snapshot.output+"/LifeLog.dmg"],input:backupKey,home:restored)
+        let report=try decode.decode(Report.self,from:call("list",["--all-days"],home:restored))
+        guard report.rows.first?.body=="测试加密库" else {throw Failure(message:"加密卷内恢复失败")}
+        try closeVault()
+        var rejected=false
+        do {try stage([Event("note","随记","不能落入明文目录")])} catch {rejected=true}
+        guard rejected && !fm.fileExists(atPath:liveStore.path) else {throw Failure(message:"资料库未锁定")}
+        let reopened=try call("vault-open",input:key,home:vaultRoot)
+        vaultID=try decode.decode(Opened.self,from:reopened).identity
+        let readBack=try decode.decode(Report.self,from:call("list",["--all-days"]))
+        guard readBack.rows.count==1 && readBack.rows.first?.body=="测试加密库" else {
+            throw Failure(message:"加密卷重开核对失败")
+        }
+        try closeVault()
+        print("PASS · 签名应用加密库、队列、镜像备份和独立恢复、锁定拒写与重开")
+    }
+}

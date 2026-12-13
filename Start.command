@@ -1,5 +1,6 @@
 #!/bin/zsh
 set -eu
+umask 077
 cd "$(dirname "$0")"
 if [[ "$(uname -s)" != Darwin ]]; then
   echo '此入口需要 macOS。其他系统可执行 python3 -B -m unittest discover -s Tests。'
@@ -17,7 +18,7 @@ fi
 echo "macOS $(sw_vers -productVersion) · $(uname -m) · SDK $(xcrun --sdk macosx --show-sdk-version)"
 xcrun --sdk macosx swiftc --version
 /usr/bin/python3 -I -B -c 'import sys,sqlite3; print("Python",sys.version.split()[0],"SQLite",sqlite3.sqlite_version); assert sqlite3.sqlite_version_info >= (3,24,0)'
-for f in Core/lifelog.py Core/timeline.html Sources/Model.swift Sources/LifeLog.swift Sources/Smoke.swift; do
+for f in Core/lifelog.py Core/vault.py Core/recognition.py Core/mt5_history.py Sources/VisionOCR.swift Core/timeline.html Sources/Model.swift Sources/LifeLog.swift Sources/Smoke.swift Sources/Outbox.swift Sources/Idle.h Sources/Vault.swift; do
   [[ -r "$f" ]] || { echo "缺少源码 $f，请完整解压工程"; exit 3; }
 done
 if [[ "$*" == "--diagnose" ]]; then
@@ -30,16 +31,16 @@ STAGE="$(mktemp -d "$DEST/.compile.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 APP="$STAGE/LifeLog.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp Core/lifelog.py Core/timeline.html "$APP/Contents/Resources/"
+cp Core/lifelog.py Core/vault.py Core/recognition.py Core/mt5_history.py Core/timeline.html "$APP/Contents/Resources/"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>org.lifeloglocal.desktop</string>
 <key>CFBundleExecutable</key><string>LifeLog</string>
-<key>CFBundleName</key><string>LifeLog</string>
+<key>CFBundleName</key><string>LifeLog Local</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.2.0</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>0.4.0</string>
+<key>CFBundleVersion</key><string>9</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -50,7 +51,7 @@ echo '正在运行本机数据测试…'
 /usr/bin/python3 -I -B -m unittest discover -s Tests
 echo '正在编译 LifeLog…'
 export MACOSX_DEPLOYMENT_TARGET=13.0
-xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -O Sources/*.swift -o "$APP/Contents/MacOS/LifeLog" -framework AppKit -framework SwiftUI -framework Vision
+xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -import-objc-header Sources/Idle.h -O Sources/*.swift -o "$APP/Contents/MacOS/LifeLog" -framework AppKit -framework SwiftUI -framework Vision -framework ImageIO -framework ServiceManagement -framework CoreGraphics -lsqlite3
 /usr/bin/codesign --force --sign - "$APP"
 /usr/bin/codesign --verify --strict "$APP"
 echo '正在隔离目录运行应用包自检…'
