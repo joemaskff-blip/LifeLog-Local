@@ -1,0 +1,31 @@
+name: Synthetic SwiftUI screenshots
+on:
+  push:
+    branches: [docs/render-preview]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Render only the Dashboard view with synthetic reports
+        run: |
+          /usr/bin/python3 -I -B reports.py
+          mkdir PreviewSources
+          cp Sources/*.swift PreviewSources/
+          sed '/^@main/,$d' Sources/LifeLog.swift > PreviewSources/LifeLog.swift
+          xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -import-objc-header Sources/Idle.h PreviewSources/*.swift DashboardPreview.swift -o Preview -framework AppKit -framework SwiftUI -framework Vision -framework ImageIO -framework ServiceManagement -framework CoreGraphics -lsqlite3
+          ./Preview
+          shasum -a 256 timeline.png search.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dashboard
+          path: |
+            timeline.png
+            search.png
+          retention-days: 3
+          if-no-files-found: error
