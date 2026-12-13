@@ -406,7 +406,7 @@ final class Journal: NSObject, ObservableObject {
         if text.isEmpty || busy {return}
         if text.count>20000 || text.unicodeScalars.count>100000 {warning="单条随记请控制在两万字以内";return}
         guard record([Event("note","随记",text)]) else {return}
-        draft = ""; query = ""; conflictsOnly = false; offset = 0; date = Date()
+        draft = ""; query = ""; conflictsOnly = false; allDays = false; offset = 0; date = Date()
         refresh()
     }
     func refresh(scan: Bool = false, image: Entry? = nil, export: String? = nil, verify: Bool = false,
