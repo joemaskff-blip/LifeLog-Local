@@ -12,13 +12,15 @@
 
 把 Mac 上写的随记和 iPhone 上保存的内容放到同一条时间线。日常记录可离线使用。[查看中文介绍与安装说明 →](README.zh-CN.md)
 
+**New in 0.5** · Write a note at the bottom and press Return to save it to today. Press ⌘N to focus the composer and ⌘F to search. Notes sit on the right, device events on the left. Collapse the sidebar for a quieter view. The Mac app follows your appearance and Reduce Transparency settings.
+
 ![LifeLog Local in light mode showing Mac notes and iPhone events in chronological context](docs/images/timeline.png)
 
-*SwiftUI dashboard with 18 simulated events. The interface and daily reports are in Simplified Chinese. [0.4.0 source preview](VERSION) · [macOS 13+](#build-the-mac-app) · [Build checks](https://github.com/joemaskff-blip/LifeLog-Local/actions/workflows/checks.yml) · [MIT](LICENSE)*
+*SwiftUI dashboard with 18 simulated events. The interface and daily reports are in Simplified Chinese. [0.5.0 source preview](VERSION) · [macOS 13+](#build-the-mac-app) · [Build checks](https://github.com/joemaskff-blip/LifeLog-Local/actions/workflows/checks.yml) · [MIT](LICENSE)*
 
 ## Find something you saved
 
-You saved an article on your phone in the morning and made a quick note on your Mac that afternoon. Which app was it in? Search for `阅读` (“reading”) to bring the original share, the note and two app events together. The sidebar keeps the full day's totals.
+You saved an article on your phone in the morning and made a quick note on your Mac that afternoon. Which app was it in? Open **搜索记录** in the sidebar and search for `阅读` (“reading”) to bring the original share, the note and two app events together. The sidebar keeps the full day's totals.
 
 ![Dark mode search for 阅读 showing four matching notes, shares and app events](docs/images/search.png)
 
@@ -68,10 +70,10 @@ The script runs tests, builds and ad-hoc signs a local app, then checks it in an
 
 Create a passphrase with at least 12 characters and keep it safe. There is no password recovery. The Mac app stores records inside an AES-256 encrypted, growing APFS disk image under `~/Library/Application Support/LifeLog Local Vault/` with a 32 GiB capacity. **Upgrading from 0.2.0 creates a fresh vault.** Your older plaintext directory at `~/Library/Application Support/LifeLog Local/` remains unchanged. Back it up separately.
 
-1. Choose a dedicated inbox. The app reads the top level and leaves originals in place. New images, audio, shares and notifications go to review by default. Review rules can miss secrets. Use synthetic events first.
-2. Enable foreground app tracking and on-demand Apple Vision OCR separately. Exclusions affect Mac tracking only. The app estimates foreground time from paired events and shows dates in UTC+8. Audio transcription has no active engine. Trade history uses a normalized [offline CSV](FORMAT.md) only.
+1. Choose a dedicated inbox under **收件箱**. The app reads the top level and leaves originals in place. New images, audio, shares and notifications go to review by default. Review rules can miss secrets. Use synthetic events first.
+2. Open **采集设置** to enable foreground app tracking and on-demand Apple Vision OCR separately. Exclusions affect Mac tracking only. The app estimates foreground time from paired events and shows dates in UTC+8. Audio transcription has no active engine. Trade history uses a normalized [offline CSV](FORMAT.md) only.
 3. Pause collection or retry quarantined batches from the app. Audit stored copies by digest and recheck the inbox to repair from matching originals. Media checks cannot establish that every frame will decode. An abrupt exit can lose events still in memory.
-4. Create an encrypted backup and copy it to a separate secure drive. Restore only trusted snapshots to a new directory. Check the restored data before relying on a backup.
+4. Open **资料库** to run the isolated self-check, create an encrypted backup and copy it to a separate secure drive. Restore only trusted snapshots to a new directory. Check the restored data before relying on a backup.
 
 ## Privacy boundaries
 
