@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Combine
 
 private func duration(_ ms: Int) -> String {
     let seconds = ms/1000
@@ -14,16 +15,22 @@ private struct Surface: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) var solid
     func body(content: Content) -> some View {
         let dark = scheme == .dark
-        let shape = RoundedRectangle(cornerRadius:radius,style:.continuous)
+        let shape = RoundedRectangle(cornerRadius:radius,style:.circular)
         return content.background {
             if solid {
-                shape.fill(dark ? Color(white:0.18) : Color.white)
+                shape.fill(dark ? Color(red:0.18,green:0.19,blue:0.21) : Color(white:0.998))
             } else {
                 shape.fill(.ultraThinMaterial)
-                shape.fill((dark ? Color(white:0.19) : Color.white).opacity(raised ? 0.83 : 0.50))
+                shape.fill(LinearGradient(colors:[
+                    (dark ? Color(white:0.24) : Color.white).opacity(0.76),
+                    (dark ? Color(white:0.14) : Color.white).opacity(0.43)
+                ],startPoint:.topLeading,endPoint:.bottomTrailing))
             }
         }
-        .overlay(shape.strokeBorder((dark ? Color.white : Color.black).opacity(dark ? 0.11 : 0.085),lineWidth:1).allowsHitTesting(false))
+        .overlay(shape.strokeBorder(LinearGradient(colors:[
+            dark ? .white.opacity(0.25) : .black.opacity(0.10),
+            dark ? .white.opacity(0.07) : .black.opacity(0.05)
+        ],startPoint:.topLeading,endPoint:.bottomTrailing),lineWidth:1).allowsHitTesting(false))
         .shadow(color:.black.opacity(raised ? (dark ? 0.2 : 0.07) : 0),radius:12,y:4)
     }
 }
@@ -305,11 +312,18 @@ private struct ReviewView: View {
     }
 }
 
+private extension Notification.Name {
+    static let journalSearch = Notification.Name("JournalSearch")
+    static let journalCompose = Notification.Name("JournalCompose")
+    static let journalSettings = Notification.Name("JournalSettings")
+}
+
 struct Dashboard: View {
     @ObservedObject var log:Journal
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var solid
     @State private var page:SectionID = .timeline
+    @State private var listRevision=0
     @State private var calendarOpen=false
     @State private var sideVisible=true
     @FocusState private var focus:Field?
@@ -343,7 +357,7 @@ struct Dashboard: View {
         guard !log.busy else {return}
         let hasNote = !log.draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
         log.submit()
-        if hasNote && log.draft.isEmpty {page = .timeline}
+        if hasNote && log.draft.isEmpty {page = .timeline; listRevision+=1}
     }
     private func nav(_ item:SectionID,_ hint:String="") -> some View {
         NavRow(section:item,selected:section==item,hint:hint){select(item)}
@@ -359,7 +373,7 @@ struct Dashboard: View {
             ScrollView(showsIndicators:false) {
                 VStack(alignment:.leading,spacing:3) {
                     nav(.timeline)
-                    nav(.search,"⌘ F").keyboardShortcut("f",modifiers:.command)
+                    nav(.search,"⌘ F")
                     let pending=log.report?.reviewCount ?? 0
                     nav(.inbox,pending>0 ? String(pending) : "")
                     nav(.vault)
@@ -382,7 +396,7 @@ struct Dashboard: View {
                 }.padding(.horizontal,13)
             }
             VStack(spacing:10) {
-                nav(.settings).keyboardShortcut(",",modifiers:.command)
+                nav(.settings)
                 Divider()
                 HStack(spacing:10) {
                     Image(systemName:"lock.open").frame(width:31,height:31)
@@ -398,12 +412,13 @@ struct Dashboard: View {
         }
         .frame(width:240)
         .background {
-            if solid {Color(white:dark ? 0.125 : 0.955)}
-            else {
-                Rectangle().fill(.ultraThinMaterial)
-                LinearGradient(colors:[Color.mint.opacity(dark ? 0.105 : 0.115),
-                    Color.primary.opacity(0.02),Color.indigo.opacity(0.075)],startPoint:.topLeading,endPoint:.bottomTrailing)
-            }
+            if !solid { Rectangle().fill(.ultraThinMaterial) }
+            LinearGradient(colors:dark
+                ? [Color(red:0.107,green:0.176,blue:0.173), Color(white:0.119), Color(red:0.142,green:0.146,blue:0.193)]
+                : [Color(red:0.89,green:0.958,blue:0.95), Color(white:0.964), Color(red:0.924,green:0.93,blue:0.984)],
+                startPoint:.topLeading,endPoint:.bottomTrailing).opacity(solid ? 1 : 0.82)
+            Rectangle().fill(Color.primary.opacity(0.055)).frame(width:1).frame(maxWidth:.infinity,alignment:.trailing)
+
         }
     }
     private var dateControl:some View {
@@ -445,12 +460,12 @@ struct Dashboard: View {
             Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
             TextField("搜索应用、随记或原文",text:$log.query)
                 .textFieldStyle(.plain).focused($focus,equals:.query)
-                .onSubmit {log.offset=0;log.refresh()}
+                .onSubmit {listRevision+=1;log.offset=0;log.refresh()}
             if !log.query.isEmpty {
-                ToolIcon("xmark.circle.fill","清空关键词"){log.query="";log.offset=0;log.refresh()}
+                ToolIcon("xmark.circle.fill","清空关键词"){log.query="";listRevision+=1;log.offset=0;log.refresh()}
             }
-            Toggle("所有日期",isOn:Binding(get:{log.allDays},set:{log.allDays=$0;log.offset=0;log.refresh()}))
-            Button("查找"){log.offset=0;log.refresh()}.buttonStyle(.borderless)
+            Toggle("所有日期",isOn:Binding(get:{log.allDays},set:{log.allDays=$0;listRevision+=1;log.offset=0;log.refresh()}))
+            Button("查找"){listRevision+=1;log.offset=0;log.refresh()}.buttonStyle(.borderless)
             if log.conflictsOnly {
                 Button("退出核对"){log.showConflicts();page = .timeline}
             }
@@ -471,8 +486,8 @@ struct Dashboard: View {
                     }.frame(maxWidth:.infinity).padding()
                 }
             }.padding(.horizontal,10).padding(.vertical,4)
-        }.scrollIndicators(.hidden)
-        .id("\(r.day)-\(log.offset)-\(log.allDays)-\(log.conflictsOnly)-\(r.rows.first?.id ?? "")")
+        }.scrollIndicators(.automatic)
+        .id("\(r.day)-\(log.offset)-\(log.allDays)-\(log.conflictsOnly)-\(listRevision)")
     }
     private var empty:some View {
         VStack(spacing:14) {
@@ -680,13 +695,24 @@ struct Dashboard: View {
         }
         .background {
             Color(white:dark ? 0.108 : 0.998)
-            if !solid {
-                RadialGradient(colors:[Color.mint.opacity(dark ? 0.10 : 0.13),.clear],center:.bottomLeading,startRadius:0,endRadius:620)
-                RadialGradient(colors:[Color.indigo.opacity(dark ? 0.06 : 0.055),.clear],center:.topTrailing,startRadius:0,endRadius:500)
-            }
+            RadialGradient(colors:[Color.mint.opacity(dark ? 0.10 : 0.12),.clear],center:UnitPoint(x:0.32,y:1.16),startRadius:0,endRadius:350)
+            RadialGradient(colors:[Color.indigo.opacity(dark ? 0.13 : 0.09),.clear],center:.bottomTrailing,startRadius:0,endRadius:380)
+
         }
         .disabled(log.busy)
         .frame(minWidth:890,minHeight:620)
+        .onReceive(NotificationCenter.default.publisher(for:.journalSearch,object:log)) { _ in
+            select(.search)
+        }
+        .onReceive(NotificationCenter.default.publisher(for:.journalSettings,object:log)) { _ in
+            select(.settings)
+        }
+        .onReceive(NotificationCenter.default.publisher(for:.journalCompose,object:log)) { _ in
+            if !log.busy {
+                if !section.isFeed {page = .timeline}
+                DispatchQueue.main.async {focus = .note}
+            }
+        }
         .alert("导出所选日期的全部记录？",isPresented:$confirmExport) {
             Button("取消",role:.cancel){}
             Button("导出整日"){log.refresh(export:"daily")}
@@ -723,6 +749,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.activate(ignoringOtherApps:true)
+        installMenus()
         guard Worker.askForStore() else {NSApp.terminate(nil);return}
         window = NSWindow(contentRect:NSRect(x:0,y:0,width:1040,height:720),
             styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
@@ -737,6 +764,41 @@ final class Launcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu(); menu.delegate = self; item.menu = menu
         log.start(); show()
     }
+    // A programmatic AppKit app has no default Edit menu. Route standard
+    // editing commands to the active native responder, including secure fields.
+    func installMenus() {
+        let bar = NSMenu()
+        let app = NSMenu(title:"LifeLog")
+        app.addItem(withTitle:"采集设置…",action:#selector(settings),keyEquivalent:",").target=self
+        app.addItem(.separator())
+        app.addItem(withTitle:"退出并锁定 LifeLog Local",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q").target=NSApp
+        let edit = NSMenu(title:"编辑")
+        edit.addItem(withTitle:"撤销",action:Selector(("undo:")),keyEquivalent:"z")
+        edit.addItem(withTitle:"重做",action:Selector(("redo:")),keyEquivalent:"Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle:"剪切",action:#selector(NSText.cut(_:)),keyEquivalent:"x")
+        edit.addItem(withTitle:"复制",action:#selector(NSText.copy(_:)),keyEquivalent:"c")
+        edit.addItem(withTitle:"粘贴",action:#selector(NSText.paste(_:)),keyEquivalent:"v")
+        edit.addItem(withTitle:"全选",action:#selector(NSText.selectAll(_:)),keyEquivalent:"a")
+        let view = NSMenu(title:"记录")
+        view.addItem(withTitle:"写随记",action:#selector(compose),keyEquivalent:"n").target=self
+        view.addItem(withTitle:"搜索记录",action:#selector(find),keyEquivalent:"f").target=self
+        view.addItem(withTitle:"关闭窗口",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
+        for m in [app,edit,view] {
+            let item=NSMenuItem()
+            item.submenu=m
+            bar.addItem(item)
+        }
+        NSApp.mainMenu=bar
+    }
+    private func openPage(_ name:Notification.Name) {
+        guard window != nil, Worker.vaultID != nil, NSApp.modalWindow == nil else {return}
+        show()
+        NotificationCenter.default.post(name:name,object:log)
+    }
+    @objc func find(){openPage(.journalSearch)}
+    @objc func compose(){openPage(.journalCompose)}
+    @objc func settings(){openPage(.journalSettings)}
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let info = log.paused ? "已暂停" : (log.tracking ? "记录 Mac 前台应用中" : "Mac 应用记录已关")

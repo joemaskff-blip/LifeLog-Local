@@ -58,5 +58,37 @@ extension Worker {
             throw Failure(message:"程序包 Vision 识别自检未通过")
         }
         print("PASS · 本机 Vision、默认暂停、独立识别搜索")
+
+        // Exercise the same note submission path used by the composer. Never
+        // start observers or scan a configured inbox in this synthetic process.
+        let journal = Journal()
+        journal.inbox = ""
+        journal.query = "查找词"
+        journal.allDays = true
+        journal.conflictsOnly = true
+        journal.offset = 100
+        journal.date = Date().addingTimeInterval(-86400)
+        let draft = "离线随记-" + UUID().uuidString
+        journal.draft = draft
+        let normal = testBase
+        testBase = share // A regular file cannot be an outbox directory.
+        journal.submit()
+        testBase = normal
+        guard journal.draft == draft, !journal.queueWarning.isEmpty, journal.allDays,
+              journal.query == "查找词", journal.conflictsOnly, journal.offset == 100 else {
+            throw Failure(message:"写入失败时未保留草稿或搜索范围")
+        }
+        journal.submit()
+        let deadline = Date().addingTimeInterval(20)
+        while journal.busy && Date() < deadline {
+            RunLoop.current.run(until:Date().addingTimeInterval(0.02))
+        }
+        guard !journal.busy, journal.draft.isEmpty, journal.query.isEmpty,
+              !journal.allDays, !journal.conflictsOnly, journal.offset == 0,
+              journal.report?.day == dayKey(journal.date),
+              journal.report?.rows.filter({$0.body == draft}).count == 1 else {
+            throw Failure(message:"保存后未返回当天或随记核对失败")
+        }
+        print("PASS · 草稿写入失败保留、重试只保存一次、退出跨日搜索")
     }
 }
