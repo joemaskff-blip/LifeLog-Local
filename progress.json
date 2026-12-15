@@ -1,20 +1,19 @@
 {
-  "checkpoint": "CP10-source-candidate",
-  "base": "f00011e259eadd56d3d41aa9a1bc5df2f16f03fc",
-  "intended_branch": "development/1.0-rc-candidate",
+  "checkpoint": "CP15-core-integration",
+  "base": "146ead7019b0c246858f10f640899989e94ba6e5",
+  "branch": "development/cp15-core-integration",
   "app_version_unchanged": "0.12.0",
-  "tested": {"linux_worker_pass":110,"linux_worker_skip":1,"linux_compat_pass":114,"linux_compat_skip":2},
+  "tested": {"linux_worker_pass":142,"linux_worker_skip":1,"linux_compat_pass":114,"linux_compat_skip":2},
   "stages": {
-    "CP03": "synthetic_commit_failure_and_recovery_verified",
-    "CP04": "pinned_real_linux_bge_retrieval_and_rebuild_verified_with_false_positives",
-    "CP05": "synthetic_evidence_paths_and_named_project_refs",
-    "CP06": "synthetic_read_only_normalized_trade_lifecycle_and_as_of",
-    "CP07": "synthetic_independent_restore_and_proof_no_delete",
-    "CP08": "measured_synthetic_media_soak_and_concurrency_no_native_claim",
-    "CP09": "fixture_stdio_only_external_integration_disabled",
-    "CP10": "source_candidate_review_native_and_exact_ci_pending"
+    "CP11":"real_BGE_320_synthetic_with_160_held_out_and_remaining_false_matches",
+    "CP12":"synthetic_read_only_counts_and_Swift_status_entry",
+    "CP13":"private_tunnel_contract_and_mock_provider_append_only_Notion",
+    "CP14":"read_only_collector_source_and_synthetic_receiver_no_terminal_compilation",
+    "CP15":"cloud_source_candidate_exact_Mac_CI_not_inferred"
   },
-  "allows_cleanup_or_order_execution": false,
-  "real_data_used": false,
-  "formal_release": false
+  "real_data_used":false,
+  "live_accounts_used":false,
+  "delete_enabled":false,
+  "order_execution":false,
+  "formal_release":false
 }

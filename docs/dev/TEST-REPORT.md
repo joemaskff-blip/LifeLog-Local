@@ -1,33 +1,21 @@
-# CP10 — executed tests and model / load data
+# CP15 integrated test report
 
-Environment: disposable Linux x86_64, network denied for test runs using `unshare -Urn`, no installed user app or personal material. Simulated adapters are marked as such. Downloaded public model/runtime were verified and installed separately; no model weights are included in the repository or checkpoint.
+- Source base [146ead7](https://github.com/joemaskff-blip/LifeLog-Local/commit/146ead7019b0c246858f10f640899989e94ba6e5); clean local candidate tree and SHA-256 manifest. Exact GitHub commit may differ from local identity because the approved GitHub writer creates the commit.
+- Cloud Linux without a user app or private data: `unshare -Urn bash Tools/check_local_acceptance.sh` **142 passed, 1 skipped**; `unshare -Urn python3 -IB -m unittest discover -s Tests` **114 passed, 2 skipped**. Optional Qwen and native hdiutil are the skips. Replay, mixed restore and JS preview each passed. Swift CI is separate from CPU Linux.
+- CP12 synthetic six local CLI tests cover default deny/full grant/query/revoke, fail-closed integrity, audit, record exclusions, lock and rate. CP13 15 tests include actual local worker subprocess for a synthetic vault, fake-provider Notion responses (including a completed append whose response is lost), typed failure paths, partial data refusal and independent exact-text authorization. No account or public listener exists in the test setup.
+- CP14 21 combined offline collector/lifecycle/market tests cover terminal fixture ingestion, content/sequence conflicts, incremental scan, clock evidence, bounds, M5/M15/H1 observation and late revisions, and exact serialized decision view stability. They do not compile MetaEditor code.
+- CP11 real BGE pinned assets checked against source hashes, CPU ONNX Runtime 1.32.0, no network in actual execution. 320 labelled queries, 160 dev and 160 held-out, 16 distinct projects per split. Frozen rule `anchor_guard=true; floor=.44; topical_floor=.42`; fixture SHA-256 `ba8282c31f3d23a567e507775db76430eea14f6b8e56c86c08e7261e8bc9cfa4`. Dev tuning never uses held metrics. Both share controlled case templates; this is not generalization to a user corpus.
 
-| Command / suite | Actual result |
-| --- | --- |
-| `unshare -Urn bash Tools/check_local_acceptance.sh` | 111 selected: **110 pass**, 1 optional Qwen case skipped |
-| `unshare -Urn python3 -IB -m unittest discover -s Tests` | 116 selected: **114 pass**, 2 hdiutil-native cases skipped |
-| Replay, mixed day, Node preview | Pass; 1,000 replay files/500 sessions with zero duplicates, mixed restore passed, 18 fixture web records |
-| CP03 fault injection | Forced exit after two renames repro on source; committed old pair remained readable after repair; repeated replay completed |
-| CP06 lifecycle + point-in-time tests | 14 pass including unchanged predecision packet despite future revisions and corrupted outcome coverage |
-| CP07 isolated restore + proof | 3 pass; refuses corrupt raw, mismatched manifest, symlink source, and tampered derived record |
-| CP09 fixture MCP/JSON/Markdown | 6 pass; expiry, policy replacement at mid-request, tampered projection, unsafe audit path, no write tool |
+| Metric | Baseline held-out | Proposed held-out |
+| --- | ---: | ---: |
+| Recall@5 | 100% | 100% |
+| Precision@5 | 27.35% | 94.67% |
+| MRR@5 | 1.00 | 1.00 |
+| Citation accuracy in returned references | 100% | 100% |
+| Wrong results shown | 425 | 9 |
+| Negative queries with a hit | 32/48 | 8/48 |
+| Cached scorer p95 (local integration rerun) | 3.52 ms | 2.86 ms |
 
-## Real-model benchmark
+The production-like warm-index rerun used six queries with real CPU model launches: median **293 ms**, p95 **328 ms**, not Mac/native timing and not a throughput guarantee. One case in that small latency sample was an unresolved negative. The guard did not reduce recall on this corpus; larger independent/real conditions are deferred. Qwen was not loaded or run. Statement extraction is tested with model stubs and now retains a full contiguous source sentence around a purported quote instead of clipping a negation.
 
-Pinned BGE revision `75c43b069aac4d136ba6bc1122f995fedcfd2781` (see `Mac/runtime/fetch.sh` and checked model/vocab SHA-256) executed with CPU ONNX Runtime 1.32.0 and NumPy 2.5.5. `Mac/bench140_bge_linux.py` is the real Linux compatibility harness, not the native Apple helper. Fixed keyword suite recall@5, precision@5, MRR and citation accuracy each 1.0; 0/3 keyword negatives returned any rows. Fixed real semantic positive was rank 1 with 1/1 correct citation; held-out negatives had 1/3 search false positives and 0/3 chat citation false positives. No claim these small suites estimate general accuracy. Rebuild produced the same 9 vectors byte-for-byte, staging marker cleared, one new document updated the index to 10/10. Simulated inference errors were separate failure-path tests that preserved the existing index.
-
-## Linux scale / smoke load
-
-| Fixture | Ingest | Archive / index | Point lookup | Peak worker RSS |
-| --- | ---: | ---: | ---: | ---: |
-| 7 days, 168 notes | 2.1 ms | 15.7 ms | 3.2 ms | 19.7 MiB |
-| 90 days, 2,160 notes | 28.8 ms | 177.7 ms | 44.9 ms | 23.8 MiB |
-| 365 days, 8,760 notes | 137.1 ms | 711.9 ms | 195.1 ms | 41.4 MiB |
-| 1,024 synthetic PNG, 128 no-op loops | 429 ms | 839 ms fixture adapter | idle p95 1.82 ms | 34.1 MiB |
-| 2,048 synthetic PNG, 512 no-op loops | 864 ms | 3,021 ms fixture adapter | idle p95 2.73 ms | 49.5 MiB |
-
-Raw-media checks had no real speech or image recognition; unchanged source hashes, no duplicated events or new fixture-engine calls on the stabilized repeats, and no observed DB growth across idle loops. Expanded loop steady RSS samples were 27.6 MiB. These are single-host bounded synthetic measurements (not 365 days running, wall-clock lifetime proof, hardware power, operator interaction, or memory leak guarantees). Full JSON results are packaged with the logs.
-
-## GitHub and build gate
-
-The exact remotely verified CP02 had three successful jobs. A candidate branch build will run portable checks, current macOS build/signature and disposable vault smoke tests, and a separate legacy job. Upload on that branch only after those current-build checks. Verify exact head and Actions result after a write is authorized; do not infer a run or build from the recipe or prior baseline.
+See archive logs and held-out metrics for details and replay commands. Do not say this candidate passed the previous exact commit's CI or a real user-device test.

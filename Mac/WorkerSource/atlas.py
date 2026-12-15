@@ -233,6 +233,20 @@ def evidence(c,home,api,args,query,rows):
     if len(out)==8:break
  return out
 
+def evidence_sentence(text, quote):
+ # Extractive generation must not use an interior fragment to omit a negation,
+ # condition, or qualification. Keep the source sentence around a unique match.
+ start=text.find(quote)
+ if start<0 or text.find(quote,start+1)>=0:return None
+ stop=start+len(quote)
+ bounds="。！？!?\n"
+ left=max(text.rfind(mark,0,start) for mark in bounds)+1
+ next_stops=[text.find(mark,stop) for mark in bounds]
+ right=min((x+1 for x in next_stops if x>=0),default=len(text))
+ if stop>0 and text[stop-1] in bounds:right=stop
+ sentence=text[left:right].strip()
+ return sentence if 4<=len(sentence)<=240 else None
+
 def reply(home,question,sources):
  if not sources:return '资料不足，无法从当前可用记录确认。可以换个关键词或扩大时间范围。'
  # Constrained extractive generation. Only publish contiguous excerpts of the cited evidence.
@@ -248,7 +262,9 @@ def reply(home,question,sources):
             i=int(match[1])-1;quote=match[2].strip('“”" ')
             if i>=len(sources):continue
             if quote.startswith(sources[i]['title']):quote=quote[len(sources[i]['title']):].lstrip(' ·:：-')
-            if len(quote)>=4 and quote in sources[i]['text'] and i not in chosen:chosen[i]=quote
+            if len(quote)>=4 and i not in chosen:
+                safe_quote=evidence_sentence(sources[i]['text'],quote)
+                if safe_quote:chosen[i]=safe_quote
     except (OSError,ValueError,daily.subprocess.SubprocessError):pass
  title='Qwen 选摘 · 请对照原文' if chosen else '本机检索摘录 · 未获得可核验的模型摘要'
  if not chosen:chosen={i:s['text'][:165] for i,s in enumerate(sources)}
@@ -294,7 +310,7 @@ def chat(c,home,api,args,req,rows):
                     break
         query=prev[0]
 
-    stamp=hashof([4,query,question,sources])
+    stamp=hashof([5,query,question,sources])
     cached=c.execute('select answer from ll_answers where stamp=?',(stamp,)).fetchone()
     answer=cached[0] if cached else reply(home,query,sources)
     payload=encode(dict(question=question,answer=answer,sources=sources))

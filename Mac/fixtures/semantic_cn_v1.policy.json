@@ -1,0 +1,9 @@
+{
+  "fixture_digest": "ba8282c31f3d23a567e507775db76430eea14f6b8e56c86c08e7261e8bc9cfa4",
+  "calibration_report_sha256": "9501210fa9c4f75dc74140defc8e0e39a0c406fe4f7c4811cb9aca058882cb2f",
+  "frozen": {
+    "floor": 0.44,
+    "anchor_guard": true,
+    "topical_floor": 0.42
+  }
+}

@@ -37,3 +37,7 @@ The version and release commit at the top of this document describe the publishe
 
 ### CP03–CP10 source candidate
 Start with [RESUME](../RESUME.md) and [release audit](dev/RELEASE-AUDIT.md). The earlier CP02 CI is a baseline, not candidate evidence. Do not promote the candidate, expose real data to the fixture gateway, or turn on any cleanup.
+
+### CP15 candidate
+
+The same CP10 basis is 146ead7, with published cloud candidate artifact [16854456597](https://github.com/joemaskff-blip/LifeLog-Local/actions/runs/49487292185/artifacts/16854456597) (expires 2026-12-22 UTC). For CP15 resume from the exact candidate branch head or validated private source checkpoint. Start at [progress](dev/PROGRESS.md), [tests](dev/TEST-REPORT.md), [security](dev/CP15-SECURITY.md), and [operator setup](validation/0.21-external-adapters.md). Read the delivered result for *this* CI run before announcing a Mac artifact. Right now no real MT5, OpenAI, Notion or user-vault connections have been authorized.

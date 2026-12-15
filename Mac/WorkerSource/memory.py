@@ -4,6 +4,19 @@ from pathlib import Path
 import ctypes
 MODEL=Path.home()/'Library/Application Support/LifeLogModels/BGE-zh-small-1'
 SIZE=2048
+# Raw BGE cosine is not a truth probability. Exact lexical matches keep priority.
+SEMANTIC_FLOOR=0.44
+ENFORCE_PROJECT_ANCHOR=True
+TOPICAL_FLOOR=0.42
+def project_anchors(query):
+ return [w for w in query.split() if re.fullmatch(r'[\w-]{2,20}项目',w)]
+def topical_query(query):
+ anchors=project_anchors(query)
+ return ' '.join(w for w in query.split() if w not in anchors) if anchors else ''
+def semantic_allowed(query,material,score,topical,topical_required):
+ if score<SEMANTIC_FLOOR or ' + ' in query:return False
+ if ENFORCE_PROJECT_ANCHOR and not all(name in material for name in project_anchors(query)):return False
+ return not topical_required or topical>=TOPICAL_FLOOR
 SOURCES={'网页':('web','article','share'),'截图':('image',),'语音':('voice',),'随记':('note',)}
 def normalize(text):
  return unicodedata.normalize('NFKC',text).casefold()
@@ -129,7 +142,7 @@ def chunks(t):
     yield hashlib.sha256(part.encode()).digest(),part
     if i+180>=len(t):break
 
-def index(home,parts,query,batch,reserve,available,candidates=None,guard=None):
+def index(home,parts,query,batch,reserve,available,candidates=None,guard=None,topic='',topic_scores=None):
  path=home/'Memory-BGE1.sqlite3'
  scores={};known=set();warning=''
  try:
@@ -150,8 +163,10 @@ def index(home,parts,query,batch,reserve,available,candidates=None,guard=None):
                 with db:db.executemany('INSERT OR REPLACE INTO vectors VALUES(?,?)',zip(chunk,data))
                 known.update(chunk)
             todo=[]
-        else:data=embed(([query] if query else [])+[parts[k] for k in todo])
+        requested=([query] if query else [])+([topic] if topic else [])
+        data=embed(requested+[parts[k] for k in todo])
         if query:q=vector(data.pop(0))
+        if topic:tq=vector(data.pop(0))
         if todo:
             with db:db.executemany('INSERT OR REPLACE INTO vectors VALUES(?,?)',zip(todo,data))
             known.update(todo)
@@ -159,7 +174,9 @@ def index(home,parts,query,batch,reserve,available,candidates=None,guard=None):
             db.execute('CREATE TEMP TABLE wanted(k BLOB PRIMARY KEY) WITHOUT ROWID')
             db.executemany('insert into wanted values(?)',((k,) for k in known if candidates is None or k in candidates))
             for k,v in db.execute('SELECT k,v FROM wanted CROSS JOIN vectors USING(k)'):
-                if k in known:scores[k]=dot(q,vector(v))
+                if k in known:
+                    vec=vector(v);scores[k]=dot(q,vec)
+                    if topic and topic_scores is not None:topic_scores[k]=dot(tq,vec)
         if not (MODEL/'Embed').is_file():warning='本地模型未安装'
  except (sqlite3.Error,subprocess.SubprocessError,OSError,ValueError):
     warning='本地模型或索引暂不可用，仍可按原词与时间搜索'
@@ -288,31 +305,35 @@ def run(con,home,api,args,request):
  rebuilding=rebuild_step(home,parts,batch,args.reserve_mib,api.available,
                          getattr(args,'guard',None),mode=='rebuild') if args.auto or mode in ('update','rebuild') else None
  if rebuilding is not None:batch=0
- scores,ready,warning=index(home,parts,'' if literal else q,batch,args.reserve_mib,api.available,{k for _,units in records for k,_ in units},getattr(args,'guard',None))
+ topic=topical_query(q) if TOPICAL_FLOOR>0 and not literal and ' + ' not in q else ''
+ topical_scores={}
+ scores,ready,warning=index(home,parts,'' if literal else q,batch,args.reserve_mib,api.available,{k for _,units in records for k,_ in units},getattr(args,'guard',None),topic,topical_scores)
  hits=[];terms=[w for w in q.split() if w!='+'];grams={q[i:i+2] for i in range(len(q)-1)}
  for e,units in records:
     best=None
     if q:
         if literal:
             text=e.get('edited') or content(e);pos=normalize(text).find(q)
-            if pos>=0:best=(1,text[max(0,pos-50):pos+len(q)+90],'精确短语')
+            if pos>=0:best=(1,text[max(0,pos-50):pos+len(q)+90],'精确短语',0.0)
         if ' + ' in q and not literal and terms and all(w in normalize(e.get('edited') or content(e)) for w in terms):
-            best=(1,next((part for k,part in units if terms[0] in normalize(part)),''),'原词匹配')
+            best=(1,next((part for k,part in units if terms[0] in normalize(part)),''),'原词匹配',0.0)
+        normalized_record=normalize(e.get('edited') or content(e))
         for k,part in ([] if literal else units):
             s=normalize(part);sim=scores.get(k,0)
             exact=all(w in s for w in terms)
-            if not exact and (sim<0.44 or ' + ' in q):continue
+            if not exact and not semantic_allowed(q,normalized_record,sim,topical_scores.get(k,0),bool(topic)):continue
             score=sim+int(exact)+0.32*sum(g in s for g in grams)/max(1,len(grams))
-            if best is None or score>best[0]:best=(score,part,'原词匹配' if exact else '语义相近')
+            if best is None or score>best[0]:best=(score,part,'原词匹配' if exact else '语义相近',sim)
     elif filters or not raw:
-        best=(0,units[0][1] if units else '暂无识别文字','按时间' if filters else '最近记录')
+        best=(0,units[0][1] if units else '暂无识别文字','按时间' if filters else '最近记录',0.0)
     if best:
         excerpt=best[1]
         if e['kind'] in ('article','web') and excerpt.startswith(e['app']+'\n'):
             excerpt=excerpt[len(e['app'])+1:]
         elif e['kind']=='web' and excerpt==e['app']:excerpt='仅记录域名'
         entry=row(e,excerpt,'用户纠正' if e.get('edited') else best[2])
-        entry['similarity']=max((scores.get(k,0) for k,_ in units),default=0);entry['identity']=(e['kind'],normalize(e.get('edited') or content(e)) or e['id'])
+        entry['similarity']=best[3];entry['match_reason']=best[2]
+        entry['identity']=(e['kind'],normalize(e.get('edited') or content(e)) or e['id'])
         hits.append((best[0],entry))
  hits.sort(key=lambda pair:-pair[0])
  unique={}

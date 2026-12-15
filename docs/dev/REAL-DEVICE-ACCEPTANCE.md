@@ -8,3 +8,10 @@ Do not contact a user machine or live vault for this development branch. In a la
 - Restore a disposable encrypted backup to a different empty location and verify all hashes; no write to a real vault.
 - Read-only MT5 simulator first; live terminal setup, actual permissions, clocks and support for order events must be verified separately. No execution permissions.
 - ChatGPT / Notion authorization, redaction and revocation only after local security gates pass and on a synthetic scope.
+
+## CP15 additional acceptance
+
+- Real native BGE and Qwen Chinese behavior, long query/citation boundary cases and correction/exclusion through UI and index. Compare a separately held corpus without tuning it.
+- Grant and revoke with a disposable Mac app session, verify lock disappearance / PID restart / expired token fail closed, confirm no plaintext path or text in local audit. The settings entry alone does not launch anything.
+- OpenAI: authorized test organization only, secure tunnel opt-in, Mac offline/deadline behavior, no activity without grant. Notion: sandbox dedicated parent, independent exact-text review, timeout/retry marker and manual-edit retention. Never test against user records.
+- MetaEditor compile on an approved test host and observe synthetic/demo recorded events only. Check exact MT5 broker offset and DST, tick/clock lag, multi-chart separate collectors and no order rights. Connect no real account. Verify behind reconnection and capture only closed M5/M15/H1 bars as observed, never backdating.
