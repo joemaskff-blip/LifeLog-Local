@@ -6,6 +6,14 @@ LifeLog brings Mac activity, iPhone notes, recordings, screenshots and saved art
 
 **Apple Silicon · macOS 26+ · Simplified Chinese interface**
 
+## Development preview: 0.40.0 · Build 40002
+
+The public release linked above is still **0.12.0**. The 0.40.0 candidate previews source-linked local answers and reports that show what was observed and what is still unknown.
+
+![Native LifeLog 0.40.0 conversation using synthetic records, with source references](docs/images/cp40-r1-conversation.png)
+
+[See the report screenshot, validation results, and limitations](docs/CP40-R1-PREVIEW.md). The screenshot is from the Apple Silicon candidate and uses synthetic data.
+
 ## Ask about a project
 
 Try `星河项目` to find a project by name. In this example, a note describes a planned search test and an article describes offline retrieval. Click either numbered card to see the original. Follow up with `第一条的原文` to revisit the first source.
