@@ -1,0 +1,113 @@
+"""Deterministic evidence grouping and incremental summary tree."""
+import re,hashlib,json
+from collections import Counter
+LABELS={'note':'随记','voice':'录音','share':'分享','image':'截图','article':'正文','web':'浏览','notify':'通知'}
+TOPICS=[('交易与行情','止损|开仓|平仓|行情|仓位|交易|K线|TradingView|BTC|ETH|黄金|期货'),('工作与开发','工程|项目|任务|代码|会议|产品|开发|测试|GitHub|LifeLog'),('阅读与学习','教程|文章|学习|课程|读书|阅读|图书|书籍|研究'),('沟通','聊天|消息|微信|回复|私信|通讯录'),('日常生活','运动|睡眠|饮食|出行|旅行|购物|晚饭|早餐|健身')]
+INTENTS=[('计划','计划|准备|打算|明天|待办|提醒|我想|要去'),('疑问','怎么|为什么|是否|[？?]'),('决定','决定|确定|选定'),('感受','心情|焦虑|高兴|担心|紧张|感觉')]
+def hashed(x):
+ return hashlib.sha256(json.dumps(x,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+def clock(t):
+ return '%02d:%02d'%(((t//3600000)+8)%24,(t//60000)%60)
+def pick(text,rules,fallback):
+ return next((k for k,pattern in rules if re.search(pattern,text,re.I)),fallback)
+def outline(doc):
+ start=doc['period'][0];groups=[];seen={};last_image=None
+ stats=Counter();topics=Counter()
+ for e in sorted(doc['events'],key=lambda x:x['at']):
+    k=e['kind']
+    if k not in LABELS:continue
+    stats['total']+=1
+    raw=doc['media'].get(e.get('media_ref'),{}).get('text') or e.get('recognized') or e.get('transcript') or e['body']
+    if k=='web':raw=raw.partition('\n前台采样')[0]
+    if k in ('article','web','notify'):raw=e['app']+' '+raw
+    clean=' '.join(dict.fromkeys(v.strip() for v in raw.splitlines() if v.strip()))
+    if not clean:stats['missing']+=1;continue
+    stats['usable']+=1
+    t=e['at'];slot=(t-start)//14400000
+    key=(k,hashed(clean),slot)
+    old=seen.get(key) if k in ('web','article','image') else None
+    if old and t-old['end']>300000:old=None
+    if k=='image':
+        norm=re.sub(r'\s+','',clean[:3000])
+        grams={norm[i:i+4] for i in range(len(norm)-3)}
+        if last_image and len(grams)>=45:
+            other,ref=last_image
+            if ref['slot']==slot and 0<=t-ref['end']<=90000 and len(grams&other)>=.92*len(grams|other):old=ref
+    if old is None:
+        topic=pick(clean,TOPICS,'其他')
+        tag=pick(clean,INTENTS,'想法') if k in ('voice','note') else LABELS[k]
+        excerpt=clean if len(clean)<=210 else clean[:110]+' … '+clean[len(clean)//2:len(clean)//2+48]+' … '+clean[-40:]
+        old=dict(slot=slot,at=t,end=t,time=clock(t),kind=k,source=LABELS[k],tag=tag,topic=topic,excerpt=excerpt,ids=[])
+        groups.append(old);topics[topic]+=1
+    old['ids'].append(e['id']);old['end']=t;seen[key]=old
+    if k=='image':last_image=grams,old
+ bands=[]
+ for slot in range(6):
+    a=start+slot*14400000;b=a+14400000
+    apps=Counter()
+    for w in doc['sessions']:
+        n=min(w['end'],b)-max(w['start'],a)
+        if n>0:apps[w['app']]+=n
+    g=[v for v in groups if v['slot']==slot]
+    if apps or g:bands.append(dict(slot=slot,title='%02d:00 – %02d:00'%(slot*4,slot*4+4),apps=[name for name,_ in apps.most_common(4)],entries=g))
+ return dict(bands=bands,total=stats['total'],usable=stats['usable'],missing=stats['missing'],merged=stats['usable']-len(groups),
+             topics=[dict(name=k,count=v) for k,v in topics.most_common()],groups=len(groups))
+def overview(doc,safe):
+ o=doc['outline']
+ lines=['','## 分时回顾','',f"内容记录 {o['total']} 条，{o['usable']} 条可读，归为 {o['groups']} 组。未取得文字 {o['missing']} 条。分类只作索引。"]
+ for b in o['bands']:
+    lines+=['', '### '+b['title'],'']
+    if b['apps']:lines+=['常用应用　'+'、'.join(map(safe,b['apps'])),'']
+    for g in b['entries']:
+        refs=' '.join(v[:12] for v in g['ids'])
+        lines.append(f"- {g['time']} · {g['source']} · {g['topic']}　{safe(g['excerpt'])}　{refs}")
+ return lines
+def plan(doc):
+ info=doc.get('outline') or outline(doc)
+ nodes=[]
+ for b in info['bands']:
+    entries=b['entries']
+    for i in range(0,len(entries),6):
+        rows=entries[i:i+6]
+        fact=dict(stage='时段',date=doc['date'],period=b['title'],entries=[[g['time'],g['source'],g['tag'],g['excerpt']] for g in rows])
+        nodes.append((fact,[v for g in rows for v in g['ids']]))
+ facts=dict(date=doc['date'],apps=[[a['app'][:36],round(a['foreground_ms']/60000,1)] for a in doc['apps'][:5]],
+    sites=[[s['host'][:50],round(s['ms']/60000,1)] for s in doc.get('websites',[])[:4]],
+    counts=doc['counts'],links=[v['label']+' '+v['terms'] for v in doc.get('connections',[])[:3]])
+ return hashed(['090.3',facts,nodes]),facts,nodes
+def compile_day(doc,cache,call,checkpoint):
+ key,facts,nodes=plan(doc)
+ def summarize(payload):
+    k=hashed(['090.3',payload])
+    if k not in cache:
+        cache[k]=call(payload)
+        checkpoint(cache)
+    return cache[k]
+ if len(nodes)<=1:
+    facts['entries']=nodes[0][0]['entries'] if nodes else []
+    return summarize(facts),[],key
+ chunks=[];results=[]
+ for payload,ids in nodes:
+    text=summarize(payload)
+    chunks.append(dict(title=payload['period'],ids=ids,text=text))
+    results.append([payload['period'],text[:200]])
+ while len(results)>6:
+    reduced=[]
+    for i in range(0,len(results),6):
+        group=results[i:i+6]
+        reduced.append([group[0][0][:5]+' – '+group[-1][0][-5:],summarize(dict(stage='合并',date=doc['date'],parts=group))[:200]])
+    results=reduced
+ facts=dict(date=doc['date'],parts=[r[1] for r in results])
+ return summarize(facts),chunks,key
+
+def storage(c,now):
+ result=[]
+ for kind,days in [('image',30),('voice',90)]:
+    rows=c.execute("""SELECT o.size,MAX(i.at),MAX(i.first_seen),COUNT(*),MAX(i.flags!=''),
+        MAX(CASE WHEN m.state='done' THEN 1 ELSE 0 END)
+        FROM items i JOIN object_bytes o ON i.digest=o.digest AND i.ext=o.ext
+        LEFT JOIN local_media m ON m.hash=i.digest AND m.kind=i.kind
+        WHERE i.kind=? GROUP BY o.digest,o.ext""",(kind,)).fetchall()
+    candidates=[r for r in rows if max(r[1],r[2])<now-days*86400000 and r[3]==1 and not r[4] and r[5]]
+    result.append(dict(kind=LABELS[kind],days=days,count=len(rows),size=sum(r[0] for r in rows),eligible=len(candidates),bytes=sum(r[0] for r in candidates)))
+ return result

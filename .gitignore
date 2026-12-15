@@ -59,3 +59,11 @@ snapshot.json
 *.sha256
 Checkpoints/
 *.dmg.*
+
+Mac/runtime/*
+!Mac/runtime/fetch.sh
+Mac/SearchModel/
+Mac/Screens/
+*.shortcut
+*.gguf
+*.onnx

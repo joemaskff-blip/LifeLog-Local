@@ -6,6 +6,9 @@ if [[ "$(uname -s)" != Darwin ]]; then
   echo '此入口需要 macOS。其他系统可执行 python3 -B -m unittest discover -s Tests。'
   exit 1
 fi
+if [[ "$(uname -m)" == arm64 && "$(sw_vers -productVersion | cut -d . -f 1)" -ge 26 && "${1:-}" != --diagnose ]]; then
+  exec /bin/bash Mac/Start.command "$@"
+fi
 if (( $(sw_vers -productVersion | cut -d . -f 1) < 13 )); then
   echo '此版本面向 macOS 13 或更高版本。'
   exit 1

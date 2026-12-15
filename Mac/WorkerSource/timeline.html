@@ -1,0 +1,52 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>LifeLog　@@DATE@@</title>
+<style>
+:root{color-scheme:light dark;--bg:#fbfcfd;--ink:#202225;--sub:#61696d;--rule:#15192115;--paper:#fff;--glass:#ffffffad;--accent:#0e7361;--bubble:#eef1f3;--warn:#975217;--haze:#b4efdc66;--lilac:#cdc9ff52}
+@media(prefers-color-scheme:dark){
+:root{--bg:#191a1c;--ink:#f4f5f6;--sub:#a6b0b5;--rule:#ffffff1c;--paper:#27282b;--glass:#292a2dba;--accent:#74dec0;--bubble:#303135;--warn:#ffc582;--haze:#26796640;--lilac:#48428544}}
+*{box-sizing:border-box}
+html{min-height:100%;background:radial-gradient(ellipse at 8% 0,var(--haze),transparent 33rem),radial-gradient(ellipse at 95% 14rem,var(--lilac),transparent 32rem),var(--bg);background-repeat:no-repeat}
+body{margin:auto;max-width:828px;padding:42px 36px 80px;color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+header,section,nav{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header b{font-size:19px;letter-spacing:-.6px}header b:before{content:"";display:inline-block;width:12px;height:12px;border-radius:4px;background:var(--ink);margin:0 11px 1px 3px;transform:rotate(45deg);box-shadow:3px 3px 0 var(--bg),5px 5px 0 var(--ink)}
+small,em,footer,time{font-size:12px;color:var(--sub);font-style:normal;font-weight:400}
+h1{font-size:clamp(28px,6vw,40px);letter-spacing:-1.5px;margin:32px 0 19px;font-weight:600}
+h1,strong,time{font-variant-numeric:tabular-nums}
+section,nav{border-radius:24px;border:1px solid var(--rule);background:var(--paper);box-shadow:0 5px 24px #00000008}
+section{padding:19px 30px}
+section div{font-size:12px;color:var(--sub)}strong{display:block;color:var(--ink);font-weight:550;letter-spacing:-.6px;font-size:clamp(19px,4vw,28px)}
+nav{margin:20px 0 9px;padding:6px 12px 6px 17px;border-radius:30px;position:sticky;top:10px;z-index:1}
+@supports(backdrop-filter:blur(18px)) or (-webkit-backdrop-filter:blur(18px)){
+section,nav{background:var(--glass);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}}
+input,select{color:var(--ink);background:transparent;border:none;min-width:0;font:inherit;border-radius:14px;padding:8px 4px}
+input{flex:1}select{max-width:40%;font-size:14px}option{background:var(--paper)}
+:focus-visible{outline:2px solid var(--accent)}#hint{margin-left:12px}
+main{margin-top:10px}
+article{display:grid;grid-template-columns:106px minmax(0,1fr) auto;gap:13px;align-items:baseline;padding:17px 8px;border-bottom:1px solid var(--rule)}
+[hidden]{display:none}time{font-family:ui-monospace,monospace}a{font-size:13px;color:var(--accent);text-underline-offset:3px}
+h3{font-size:16px;font-weight:550;margin:2px 0}p{white-space:pre-wrap;margin:4px 0;line-height:1.7}article div{overflow-wrap:anywhere}
+article[data-type=note] div{justify-self:end;background:var(--bubble);padding:12px 19px;border-radius:21px}
+article[data-type=note] h3{display:none}
+em{color:var(--warn)}footer{margin-top:28px;line-height:1.8}
+@media(max-width:540px){body{padding:23px 16px 48px}section{padding:15px;gap:6px}article{grid-template-columns:1fr auto;gap:4px 10px;padding:14px 3px}time{grid-column:1/-1;font-size:11px}input{font-size:16px}nav{gap:5px}header small{text-align:right}}
+@media(prefers-reduced-transparency:reduce),print{section,nav{background:var(--paper);-webkit-backdrop-filter:none;backdrop-filter:none}html{background:var(--bg)}}
+@media print{nav{position:static}article{break-inside:avoid}}
+</style>
+<header><b>LifeLog</b><small>@@MODE@@</small></header>
+<h1>@@DATE@@</h1>
+<section><div>全天记录<strong>@@COUNT@@</strong></div><div>配对覆盖时长<strong>@@DURATION@@</strong></div><div>配对待核<strong>@@ISSUES@@</strong></div></section>
+<nav><input type="search" aria-label="搜索" placeholder="搜索这一天"><select aria-label="过滤类型"><option value="">全部记录</option><option value="open">打开</option><option value="close">关闭</option><option value="note">随记</option><option value="share">收藏</option><option value="image">图片</option><option value="voice">语音</option><option value="notify">通知</option><option value="gap">中断</option></select></nav>
+<small id="hint" aria-live="polite">北京时间 · 最新在前</small>
+<main>@@LIST@@</main>
+<footer>前台时长按配对区间合并估算。缺失时段保留为空白。<br>交易历史（只读导入）：@@TRADE@@</footer>
+<script>
+const box=document.querySelector('input'),type=document.querySelector('select'),rows=Array.from(document.querySelectorAll('article'));
+function filter(){
+let count=0;const words=box.value.trim().toLowerCase().split(/\s+/);
+for(const r of rows){r.hidden=(type.value&&r.dataset.type!==type.value)||!words.every(w=>r.textContent.toLowerCase().includes(w));if(!r.hidden)count++}
+document.querySelector('#hint').textContent='显示 '+count+' 条 · 上方统计为全天 · 北京时间';
+}
+box.addEventListener('input',filter);type.addEventListener('change',filter)
+</script></html>

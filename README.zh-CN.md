@@ -1,3 +1,13 @@
+# LifeLog Local 0.12.0
+
+[最新源码、模型安装、验证和开发交接](Mac/README.md)
+
+Apple 芯片、macOS 26 及以上可运行 `bash Mac/Start.command`。新增本地 AI 对话、可点击引用、长期记忆、语义搜索、日周月洞察与可选 Dia 正文。请先备份并退出锁定旧版。模型安装见上方链接。
+
+## 旧版 0.5 演示及兼容说明
+
+下文保留旧版界面与操作说明。符合新版系统要求时根目录启动器默认进入 0.12.0。
+
 ![LifeLog Local · Mac 本地个人时间线](docs/images/cover.svg)
 
 <p align="center">

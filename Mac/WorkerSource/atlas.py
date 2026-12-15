@@ -1,0 +1,305 @@
+"""Derived knowledge and reports. All durable writes stay in the vault database."""
+import datetime as dt, re, json, hashlib, collections, importlib.util
+from pathlib import Path
+def module(name):
+ spec=importlib.util.spec_from_file_location(name,Path(__file__).with_name(name+'.py'))
+ result=importlib.util.module_from_spec(spec);spec.loader.exec_module(result)
+ return result
+memory=module('memory')
+daily=module('analysis')
+def encode(x):return json.dumps(x,ensure_ascii=False,separators=(',',':'))
+def hashof(x):return hashlib.sha256(encode(x).encode()).hexdigest()
+def schema(c):
+ c.executescript("""
+ CREATE TABLE IF NOT EXISTS ll_cards(id TEXT PRIMARY KEY, stamp TEXT, data TEXT);
+ CREATE TABLE IF NOT EXISTS ll_review(id TEXT PRIMARY KEY, state TEXT, correction TEXT);
+ CREATE TABLE IF NOT EXISTS ll_reports(period TEXT PRIMARY KEY, stamp TEXT, data TEXT);
+ CREATE TABLE IF NOT EXISTS ll_sessions(day TEXT PRIMARY KEY, stamp TEXT, data TEXT);
+ """)
+def block(title,text,ids=(),label='事实'):
+ return dict(title=title,text=text,refs=list(dict.fromkeys(ids)),label=label)
+def extract(e,t):
+ tags=[]
+ def add(k,v):
+    if v and (k,v) not in tags:tags.append((k,v))
+ personal=e['kind'] in ('voice','note')
+ for name,pattern in [('人工智能','人工智能|机器学习|大模型|深度学习|chatgpt|qwen|llama|codex|\\bai\\b'),('投资','基金|投资|股票|证券|行情|交易'),('开发','开发|代码|编程|调试|版本|测试|python|swift'),('学习','学习|研究|课程|教程|阅读|论文'),('出行','出差|旅行|旅游|机票|高铁'),('健康','健身|跑步|运动|医院|体检|看牙'),('工作','工作|会议|汇报|交付|客户|合同')]:
+    if re.search(pattern,t,re.I):add('主题',name)
+ for kind,pattern in [('人物',r'(?:联系人|姓名|人物|同事|和|与|约了|联系|找)[：: ]*([\u4e00-\u9fff]{2,4}?|[A-Za-z]{2,18})(?=讨论|开会|一起|见面|确认|沟通|[，。 、]|$)'),('项目',r'(?:项目[：: ]+|#)([\w-]{2,20})|([a-zA-Z0-9_-]{2,24})项目|《([^》]{2,20})》'),('兴趣',r'(?:喜欢|关注|感兴趣的是|爱好是)([\w]{2,12})')]:
+    if kind=='兴趣' and not personal:continue
+    for x in list(re.finditer(pattern,t))[:4]:add(kind,next(i for i in x.groups() if i).lower())
+ for name in re.findall(r'([一-龥]{2,12}|[a-zA-Z0-9_-]{2,24})\s*项目',t)[:4]:
+    name=re.split('完成|关于|开发|推进|负责|参与|讨论|启动|研究|跟进|测试|回顾|更新|准备|开始',name)[-1]
+    if 2<=len(name)<=8 and name not in ('这个','那个','一个','所有'):add('项目',name.lower())
+ for w in re.findall(r'(?i)\b[a-z][a-z0-9_-]{2,22}|[a-zA-Z]{3,20}',t)[:10]:
+    if w.lower() not in ('www','com','https','http','org','net','html','the','and'):add('关键词',w.lower())
+ if e['kind'] in ('article','web'):add('网站',e['app'])
+ if personal:
+    for k,pattern in [('事件','参加|开会|见面|发布|完成|签约|出发'),('重要事项','重要|截止|务必|提醒|记得|别忘'),('计划','计划|打算|想要|我想|准备|待办|需要|记得|别忘|明天要|还没')]:
+        if re.search(pattern,t):add(k,k)
+ if not tags:add('来源',e['label'])
+ opinion=personal and re.search('我认为|我觉得|我想|我看|我喜欢|我的看法|我倾向',t)
+ return dict(id=e['id'],day=e['when'][:10],kind=e['kind'],source=e['label'],tags=tags,
+    hour=int(e['when'][11:13]),device=e['device'],label='用户观点线索' if opinion else '原文摘录',text=t[:240])
+def cards(c,entries,api,guard=None):
+ old={i:(s,d) for i,s,d in c.execute('select * from ll_cards')}
+ reviews={i:(s,t) for i,s,t in c.execute('select * from ll_review')}
+ rows=[];changes=[]
+ for j,e in enumerate(entries):
+    if guard and j%64==0:guard()
+    state,edit=reviews.get(e['id'],('',''))
+    t=edit or memory.content(e)
+    if not t and not state:continue
+    stamp=hashof([5,t,e['at'],e['kind'],state])
+    if old.get(e['id'],('',))[0]==stamp:r=json.loads(old[e['id']][1])
+    else:
+        r=extract(e,t);r['state']=state
+        if e.get('visual'):r['label']='含视觉推测'
+        if edit:r['label']='用户纠正'
+        changes.append((e['id'],stamp,encode(r)))
+        if len(changes)>=64:
+            with c:c.executemany('insert or replace into ll_cards values(?,?,?)',changes)
+            changes=[]
+    rows.append(r)
+ if changes:
+    with c:c.executemany('insert or replace into ll_cards values(?,?,?)',changes)
+ return rows
+def spans(day):
+ d=dt.date.fromisoformat(day)
+ return [day,'周 '+str(d-dt.timedelta(days=d.weekday())),'月 '+day[:7]]
+def previous(key):
+ if key.startswith('周 '):return '周 '+str(dt.date.fromisoformat(key[2:])-dt.timedelta(days=7))
+ if key.startswith('月 '):return '月 '+str(dt.date.fromisoformat(key[2:]+'-01')-dt.timedelta(days=1))[:7]
+ return str(dt.date.fromisoformat(key)-dt.timedelta(days=1))
+def activity(c,api):
+ # Include the neighbouring day in the fingerprint for sessions crossing midnight.
+ dates=collections.defaultdict(list)
+ for i,at,a,k,d,f in c.execute("select id,at,app,kind,device,flags from items where kind in ('open','close','gap') order by at,id"):
+    dates[api.string_at(at)[:10]].append((i,at,a,k,d,f))
+ cached={d:(s,v) for d,s,v in c.execute('select * from ll_sessions')}
+ result={}
+ for day in dates:
+    stamp=hashof([dates.get(str(dt.date.fromisoformat(day)+dt.timedelta(days=n))) for n in (-1,0,1)])
+    if cached.get(day,('',))[0]==stamp:result[day]=json.loads(cached[day][1]);continue
+    result[day]=api.sessions(c,day)['sessions']
+    with c:c.execute('insert or replace into ll_sessions values(?,?,?)',(day,stamp,encode(result[day])))
+ return result
+def topics(rows):
+ groups=collections.defaultdict(list)
+ for r in rows:
+    for k,t in r['tags']:groups[k,t].append(r)
+ return sorted(groups.items(),key=lambda x:(-len(x[1]),x[0]))
+def pending(rows):
+ done=set();out=[]
+ for r in rows:
+    if r['kind'] not in ('note','voice'):continue
+    key=re.sub(r'已经|已完成|完成了?|搞定|取消|我想|打算|计划|准备|待办|明天要|今天|[^\w]','',r['text'])
+    if re.search('已完成|完成了|搞定|已取消',r['text']):done.add(key)
+    elif any(k=='计划' for k,t in r['tags']) and key not in done:out.append(r)
+ return out
+def timeblocks(windows):
+ by=collections.defaultdict(list)
+ for w in windows:by[w['device']+' · '+w['app']].append(w)
+ return [block(k,'前台约 %.1f 分钟 · %d 段'%(n/60000,len(v)),[w[f] for w in v for f in ('openID','closeID')])
+    for n,k,v in sorted([(sum(w['end']-w['start'] for w in v),k,v) for k,v in by.items()],reverse=True)[:6]]
+def reports(c,rows,api,guard=None):
+ grouped=collections.defaultdict(list);windows=collections.defaultdict(list)
+ for r in rows:
+    for key in spans(r['day']):grouped[key].append(r)
+ for day,vs in activity(c,api).items():
+    for key in spans(day):windows[key].extend(vs)
+ old=dict(c.execute('select period,stamp from ll_reports'))
+ keys=set(grouped)|set(windows)
+ for key in sorted(keys,reverse=True):
+    if guard:guard()
+    rs=grouped[key];prior=previous(key);before=grouped.get(prior,[])
+    stamp=hashof([3,rs,before,windows[key],windows.get(prior,[])])
+    if old.get(key)==stamp:continue
+    blocks=[block('记录概览',f'{len(rs)} 条文字资料 · {len(set(r["kind"] for r in rs))} 类来源',[r['id'] for r in rs])]
+    prev=dict(topics(before))
+    ranked=topics(rs)
+    priority=[pair for pair in ranked if pair[0][0] in ('主题','项目','事件','重要事项','计划','兴趣')]
+    for (k,t),items in (priority+[x for x in ranked if x[0][0] not in ('主题','项目','事件','重要事项','计划','兴趣')][:10]):
+        days=len(set(i['day'] for i in items));sources=set(i['source'] for i in items)
+        last=prev.get((k,t),[])
+        trend=f' · 上期 {len(last)} 条' if before else ' · 无上期文字样本'
+        blocks.append(block(k if k==t else k+' · '+t,f'{len(items)} 条 · {days} 天 · '+ '、'.join(sorted(sources))+trend+'\n'+items[0]['text'][:95],[i['id'] for i in items+last],'可能关联'))
+    # Surface repeat concerns and cross-day evidence separately from raw counts.
+    for (kind,name),group in topics(rs):
+        if kind not in ('主题','关键词','项目','兴趣') or len(group)<2:continue
+        days=len(set(r['day'] for r in group));kinds=len(set(r['kind'] for r in group))
+        if days+kinds<3:continue
+        blocks.insert(1,block('反复出现 · '+name,f'{days} 天，{kinds} 类来源。建议对照最早与最近的记录。',[group[-1]['id'],group[0]['id']],'建议'))
+        break
+    for r in pending(rs)[:5]:blocks.append(block('建议核对计划',r['text'],[r['id']],'可能未完成'))
+    current=timeblocks(windows[key]);past={x['title']:x for x in timeblocks(windows.get(prior,[]))}
+    for b in current:
+        if b['title'] in past:
+            p=past[b['title']];b['text']+='\n上期 '+p['text'];b['refs']+=p['refs']
+    with c:c.execute('insert or replace into ll_reports values(?,?,?)',(key,stamp,encode(blocks+current)))
+ return sorted(keys,reverse=True)
+def run(c,home,api,args,req):
+ mode=req.get('mode','')
+ if api.available(home)<(max(256,args.reserve_mib)<<20):raise ValueError('资料库空间不足，已暂停记忆更新')
+ schema(c)
+ if mode=='review':
+    state=req['state'];ident=req['key'];edit=req.get('q','').strip()[:1000]
+    if state not in ('隐藏','排除','纠正','') or (state=='纠正' and not edit):raise ValueError('请填写纠正内容')
+    if not c.execute("select id from items where id=?",(ident,)).fetchone():raise ValueError('找不到来源')
+    if state in ('排除','隐藏'):
+        old=c.execute('select correction from ll_review where id=?',(ident,)).fetchone()
+        edit=old[0] if old else ''
+    with c:c.execute('insert or replace into ll_review values(?,?,?)',(ident,state,edit if state else ''))
+ entries=api.events(c,home,args.day,all_days=True,memory_only=True)
+ memory.visual(c,entries)
+ guard=getattr(args,'guard',None)
+ allrows=cards(c,entries,api,guard)
+ rows=[r for r in allrows if r['state'] not in ('排除','隐藏')]
+ periods=reports(c,rows,api,guard) if args.auto or mode in ('period','review') else []
+ if args.auto:return {}
+ key=req.get('key','')
+ blocks=[];options=[];turns=[]
+ if mode in ('chat','ask','archive','new'):
+    key,options,turns=chat(c,home,api,args,req,rows)
+ elif mode=='period':
+    options=periods
+    if key not in options:key=next((i for i in periods if i.startswith('周 ')),next(iter(options),''))
+    if key:blocks=json.loads(c.execute('select data from ll_reports where period=?',(key,)).fetchone()[0])
+ elif mode=='topics':
+    for (k,t),items in topics(rows):
+        blocks.append(block(k if k==t else k+' · '+t,f'{len(items)} 条 · {len(set(i["day"] for i in items))} 天 · '+'、'.join(sorted(set(i['source'] for i in items)))+'\n'+items[0]['text'][:100],[i['id'] for i in items],'自动归类'))
+ else:
+    for r in allrows:
+        if r['state'] in ('隐藏','排除') and req.get('state')!='管理':continue
+        blocks.append(block(r['day']+' · '+r['source']+' · '+' / '.join(t for k,t in r['tags'][:4]),r['text'],[r['id']],r['state'] or r['label']))
+ return dict(blocks=blocks,options=options,key=key,count=len(rows),turns=turns,model=daily.model_ready(),free=api.available(home)//1048576)
+
+def follow(question,context,today):
+ """Carry filters and subject only when the question is elliptical."""
+ if not context:return question
+ clean=re.sub(r'^(?:那么|那|还有|再看看|再说说|只看|再看)|[呢？?]+$','',question)
+ subject,source,a,b,h,_=memory.intent(clean,'全部',today)
+ if not (question.startswith(('那','它','这个','这件','其中','再','只看','还有')) or question.endswith(('呢','呢？')) or not subject):return question
+ old,src,start,end,hours,_=memory.intent(context,'全部',today)
+ if not a and start:clean=f'{start}至{end-dt.timedelta(days=1)} '+clean
+ if source=='全部' and src!='全部':clean+=' '+src.replace('+','和')
+ if re.fullmatch('还有什么|后来|然后|具体说说|详细说说|展开说说|这个|这件事|它|其中|细节',subject):
+    clean=clean.replace(subject,'')
+ if h==(0,24) and hours!=(0,24):
+    clean+=' '+{(0,6):'凌晨',(5,10):'早上',(6,12):'上午',(11,14):'中午',(12,18):'下午',(18,24):'晚上'}[hours]
+ if not subject or re.fullmatch('这件事|它|这个|其中|还有|具体说说|详细说说|展开说说|细节|然后|还有什么|后来|具体|再详细一点',subject):clean+=' '+old
+ return clean[:240]
+
+def evidence(c,home,api,args,query,rows):
+ today=api.local(api.now()).date()
+ term,source,start,end,hours,filters=memory.intent(query,'全部',today)
+ dates=lambda day:not start or str(start)<=day<str(end)
+ devices=[d for d in ('iphone','mac') if re.search(r'(?<![a-z])'+d+r'(?![a-z])',term)]
+ selected=[r for r in rows if dates(r['day']) and hours[0]<=r['hour']<hours[1] and (not devices or r['device'].lower() in devices) and (source=='全部' or any(r['kind'] in memory.SOURCES.get(s,()) for s in source.split('+')))]
+ general=re.search('忙什么|忙了什么|主要在做|主要做|时间.*(哪里|花|分配|用在)|用时|时长|做了什么|最近怎么样',query)
+ if general and source=='全部' and not re.search('项目|关于|有关|期间',query):
+    matches=[]
+    for day,ws in activity(c,api).items():
+        if not dates(day):continue
+        midnight=api.bounds(day)[0]
+        for w in ws:
+            if devices and w['device'].lower() not in devices:continue
+            lo=max(w['start'],midnight+hours[0]*3600000)
+            hi=min(w['end'],midnight+hours[1]*3600000)
+            if lo<hi:matches.append(dict(w,start=lo,end=hi))
+    usage=timeblocks(matches)
+    if '时间' in query or '时长' in query or '用时' in query:return usage
+    return usage[:3]+[block(k+' · '+t,f'{len(group)} 条资料，摘录：'+group[0]['text'][:85],[r['id'] for r in group],'自动归类') for (k,t),group in topics(selected) if k in ('主题','项目','兴趣','关键词')][:4]
+ if re.search('未完成|还没完成|待办|遗忘|没做完|忘了做',query):
+    project=re.search(r'([A-Za-z0-9_-]+|[一-龥]{2,6})项目',term)
+    if project:selected=[r for r in selected if project[1].split('的')[-1] in r['text'].lower()]
+    return [block(r['day']+' · '+r['source'],r['text'],[r['id']],'计划线索，完成情况未知') for r in pending(selected)[:8]]
+ views=bool(re.search('怎么想|看法|观点|想法|认为',query))
+ q=re.sub(r'我之前对|我对|是怎么想的|怎么想的|的看法|的观点|想法|之前看到的那个|帮我回顾|所有记录|我研究过|研究过|工具有哪些',' ',query).strip()
+ q=re.sub(r'人工智能工具','人工智能',q)
+ result=memory.run(c,home,api,args,dict(q=q))
+ out=[];known={r['id']:r for r in selected}
+ for hit in result['rows']:
+    r=known.get(hit['id'])
+    if not r or (views and (r['kind'] not in ('note','voice') or r['label']!='用户观点线索')):continue
+    if hit['reason']=='语义相近':
+        if hit.get('similarity',0)<.58:continue
+        if re.search('[a-zA-Z0-9]{3,}',result['term']) and not any(w in hit['text'].lower() for w in re.findall('[a-z0-9]{3,}',result['term'])):continue
+    if '视觉推测' in hit['text'] and r['kind']=='image':label='视觉推测或识别文字'
+    else:label=r['label']
+    out.append(block(hit['when']+' · '+hit['label']+(' '+hit['title'] if hit['label']!=hit['title'] else ''),hit['text'][:220],[hit['id']]+[x['id'] for x in hit['copies']],label))
+    if len(out)==8:break
+ return out
+
+def reply(home,question,sources):
+ if not sources:return '资料不足，无法从当前可用记录确认。可以换个关键词或扩大时间范围。'
+ # Constrained extractive generation. Only publish contiguous excerpts of the cited evidence.
+ chosen={}
+ if daily.model_ready():
+    try:
+        data=dict(question=question,evidence=[dict(number=i+1,source=b['title'],type=b['label'],text=b['text']) for i,b in enumerate(sources)])
+        raw=daily.infer(home,data,False)
+        if raw.strip('。！! ')=='资料不足':return '资料不足，模型无法从以下检索线索确认答案。'
+        for line in raw.splitlines():
+            match=re.fullmatch(r'\s*\[?([1-8])[\].、:：]\s*(.+?)\s*',line)
+            if not match:continue
+            i=int(match[1])-1;quote=match[2].strip('“”" ')
+            if i>=len(sources):continue
+            if quote.startswith(sources[i]['title']):quote=quote[len(sources[i]['title']):].lstrip(' ·:：-')
+            if len(quote)>=4 and quote in sources[i]['text'] and i not in chosen:chosen[i]=quote
+    except (OSError,ValueError,daily.subprocess.SubprocessError):pass
+ title='Qwen 选摘 · 请对照原文' if chosen else '本机检索摘录 · 未获得可核验的模型摘要'
+ if not chosen:chosen={i:s['text'][:165] for i,s in enumerate(sources)}
+ if any('计划线索' in b['label'] for b in sources):title+='。是否完成仍需你确认'
+ if any('前台约' in b['text'] for b in sources):title+='。前台时长不等于专注时长'
+ if any('自动归类' in b['label'] for b in sources):title+='。主题由记录关键词归纳'
+ return title+'\n\n'+'\n\n'.join('[%d] %s\n%s'%(i+1,sources[i]['title'],chosen[i]) for i in list(chosen)[:4])
+
+def chat(c,home,api,args,req,rows):
+ import uuid
+ c.executescript("""
+ CREATE TABLE IF NOT EXISTS ll_chats(name TEXT PRIMARY KEY, modified INTEGER, archived INTEGER);
+ CREATE TABLE IF NOT EXISTS ll_turns(seq INTEGER PRIMARY KEY, name TEXT, context TEXT, payload TEXT);
+ CREATE INDEX IF NOT EXISTS ll_by_chat ON ll_turns(name,seq);
+ CREATE TABLE IF NOT EXISTS ll_answers(stamp TEXT PRIMARY KEY, answer TEXT);
+ """)
+ mode=req['mode'];name=req.get('key','');archived=int(req.get('state')=='归档')
+ names=lambda:[n for n, in c.execute('select name from ll_chats where archived=? order by modified desc',(archived,))]
+ options=names()
+ if name and name not in options:raise ValueError('对话已变更，请刷新')
+ if mode=='archive' and name:
+    with c:c.execute('update ll_chats set archived=? where name=?',(1-archived,name))
+    options=names();name=''
+ if mode=='chat' and not name and options:name=options[0]
+ if mode=='ask':
+    question=req['q'].strip()[:240]
+    if not question or archived:raise ValueError('请在使用中的对话输入问题')
+    if not name:name=question[:22]+' · '+uuid.uuid4().hex[:8]
+    prev=c.execute('select context from ll_turns where name=? order by seq desc limit 1',(name,)).fetchone()
+    query=follow(question,prev[0] if prev else '',api.local(api.now()).date())
+    sources=evidence(c,home,api,args,query,rows)
+    # Explicit follow-ups use the selected source rather than a fresh fuzzy match.
+    ref=re.search(r'(?:第|来源\s*|引用\s*|\[)([1-8一二三四五六七八])(?:条|个|项|\]|$)',question)
+    if prev and ref:
+        payload=json.loads(c.execute('select payload from ll_turns where name=? order by seq desc limit 1',(name,)).fetchone()[0])
+        index='一二三四五六七八'.find(ref[1]) if not ref[1].isdigit() else int(ref[1])-1
+        sources=[]
+        if index<len(payload['sources']):
+            target=set(payload['sources'][index]['refs'])
+            for r in rows:
+                if r['id'] in target:
+                    sources.append(block(r['day']+' · '+r['source'],r['text'],[r['id']],r['label']))
+                    break
+        query=prev[0]
+
+    stamp=hashof([4,query,question,sources])
+    cached=c.execute('select answer from ll_answers where stamp=?',(stamp,)).fetchone()
+    answer=cached[0] if cached else reply(home,query,sources)
+    payload=encode(dict(question=question,answer=answer,sources=sources))
+    with c:
+        if answer.startswith('Qwen'):c.execute('insert or ignore into ll_answers values(?,?)',(stamp,answer))
+        c.execute('insert or replace into ll_chats values(?,?,0)',(name,api.now()))
+        c.execute('insert into ll_turns(name,context,payload) values(?,?,?)',(name,query,payload))
+    options=names()
+ turns=[json.loads(t) for t, in c.execute('select payload from ll_turns where name=? order by seq',(name,))]
+ return name,options,turns

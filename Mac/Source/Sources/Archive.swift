@@ -1,0 +1,197 @@
+import SwiftUI
+import AppKit
+import Vision
+import AVFoundation
+import Speech
+
+enum ArchiveEngine {
+ static func send(_ data:[String:Any]) throws {
+   FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:data))
+ }
+ static func image(_ url:URL) throws {
+   guard let src=CGImageSourceCreateWithURL(url as CFURL,nil),
+         let cg=CGImageSourceCreateThumbnailAtIndex(src,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:6000] as CFDictionary) else{throw VoiceFailure.audio}
+   let req=VNRecognizeTextRequest()
+   req.recognitionLevel = .accurate
+   req.recognitionLanguages=["zh-Hans","en-US"]
+   req.usesLanguageCorrection=false
+   try VNImageRequestHandler(cgImage:cg).perform([req])
+   var lines=[[String:Any]](),text=[String]()
+   for block in req.results ?? [] {
+     guard let t=block.topCandidates(1).first else{continue}
+     let r=block.boundingBox
+     text.append(t.string)
+     lines.append(["text":t.string,"confidence":t.confidence,"xywh":[r.minX,r.minY,r.width,r.height]])
+   }
+   var out:[String:Any]=["engine":"Apple Vision","lines":lines,"coordinates":"normalized bottom left","text":text.joined(separator:"\n")]
+   let classifier=VNClassifyImageRequest()
+   if (try? VNImageRequestHandler(cgImage:cg).perform([classifier])) != nil {
+     out["visual_hypotheses"]=(classifier.results ?? []).filter{$0.confidence>=0.6}.prefix(5).map{["label":$0.identifier,"confidence":$0.confidence] as [String:Any]}
+   }
+   try send(out)
+ }
+ static func speech(_ url:URL) async throws {
+   let f=try AVAudioFile(forReading:url)
+   let seconds=Double(f.length)/f.fileFormat.sampleRate
+   let result=try await transcript(url)
+   try send(["engine":"Apple SpeechTranscriber","locale":"zh-CN","duration_seconds":seconds,"text":result])
+ }
+}
+struct ArchiveInfo:Decodable {
+ let resume:Bool?
+ let days:Int,remaining:Int,ready:Int,failed:Int,pending:Bool
+}
+@MainActor final class Archive:ObservableObject {
+ static let shared=Archive()
+ @Published var enabled = !UserDefaults.standard.bool(forKey:"localAnalysisDisabled"){
+    didSet{UserDefaults.standard.set(!enabled,forKey:"localAnalysisDisabled")}
+ }
+ @Published var status="等待首次整理"
+ @Published var busy=false
+ @Published var failures=0
+ @Published var revision=0
+ @Published var semantic = !UserDefaults.standard.bool(forKey:"semanticOff") {
+    didSet { UserDefaults.standard.set(!semantic,forKey:"semanticOff") }
+ }
+ @Published var lastRun:Date?
+ @Published var autoBrief = !UserDefaults.standard.bool(forKey:"briefOff"){
+    didSet {UserDefaults.standard.set(!autoBrief,forKey:"briefOff")}
+ }
+ @Published var generating=false
+ var resumeDay:String?
+ var previousBrief=Date.distantPast,todayBrief=Date.distantPast
+ var lastIndex=Date.distantPast
+ var lastSemantic=Date.distantPast
+ var next=Date.distantPast
+ func step(_ log:Journal,day:String?=nil,retry:Bool=false,manual:Bool=false,summary:String?=nil){
+   guard MemoryStore.active==0,enabled,!busy,!log.paused,Worker.vaultID != nil,
+         day != nil || retry || manual || Date()>=next else{return}
+   let cool=ProcessInfo.processInfo.thermalState == .nominal && !ProcessInfo.processInfo.isLowPowerModeEnabled
+   if !manual && !retry && day==nil && (!cool || !log.blockers.isEmpty || LifeLogIdleSeconds()<90) {
+      status="等待空闲与正常温度";next=Date().addingTimeInterval(10);return
+   }
+   let idle=LifeLogIdleSeconds()>=90 && Date().timeIntervalSince(lastSemantic)>=900
+   let match=semantic && cool && (manual || idle) && log.blockers.isEmpty && day==nil
+   if match {lastSemantic=Date()}
+   var extra=[String]()
+   if let summary {
+      guard cool else {status="低电量模式或温度偏高，暂缓总结";return}
+      extra=["--summary-day",summary]
+   } else if autoBrief && cool && !manual && !retry && day==nil && log.blockers.isEmpty && LifeLogIdleSeconds()>=120 {
+      let now=Date()
+      if let resumeDay {
+         extra=["--summary-day",resumeDay,"--idle-summary"]
+      } else if now.timeIntervalSince(previousBrief)>=7200 {
+         previousBrief=now
+         extra=["--summary-day",dayKey(now.addingTimeInterval(-86400)),"--idle-summary"]
+      } else if now.timeIntervalSince(todayBrief)>=3600 && now.timeIntervalSince(previousBrief)>240 {
+         todayBrief=now
+         extra=["--summary-day",dayKey(now),"--idle-summary"]
+      }
+   }
+   let index=cool && !manual && !retry && day==nil && extra.isEmpty && log.blockers.isEmpty
+       && !UserDefaults.standard.bool(forKey:"memoryOff") && Date().timeIntervalSince(lastIndex)>180
+       && MemoryStore.active==0 && LifeLogIdleSeconds()>=120
+   let reserve=String(log.reserve)
+   if index {lastIndex=Date()}
+   let requestedDay=extra.dropFirst().first
+   generating = !extra.isEmpty
+   let args=extra+["--reserve-mib",String(log.reserve)]+(day.map{["--day",$0]} ?? [])+(retry ? ["--restart"]:[])+(match ? ["--similar"]:[])
+   busy=true
+   DispatchQueue.global(qos:.utility).async {
+     let info=try? JSONDecoder().decode(ArchiveInfo.self,from:Worker.call("analyze",args))
+     if index && info != nil && LifeLogIdleSeconds()>=120 {
+       _=try? Worker.call("memory",["--auto","--reserve-mib",reserve])
+     }
+     DispatchQueue.main.async {
+       self.busy=false
+       self.generating=false
+       if let r=info {
+         if let requestedDay {
+             if r.resume == true {self.resumeDay=requestedDay}
+             else if self.resumeDay==requestedDay {self.resumeDay=nil}
+         }
+         self.lastRun=Date()
+         self.revision += 1
+         self.failures=r.failed
+         let more=r.pending || r.remaining>0
+         self.status="已整理 \(r.days) 天 · 已识别 \(r.ready) 份原件"+(r.failed>0 ? " · \(r.failed) 份识别失败":"")+(more ? " · 继续整理中":"")
+         self.next=Date().addingTimeInterval(more ? 8:60)
+       }else{self.status="整理未完成，请检查剩余空间和资料库状态。稍后自动重试。";self.next=Date().addingTimeInterval(60)}
+     }
+   }
+ }
+}
+struct ArchiveView:View {
+ @ObservedObject var log:Journal
+ @ObservedObject var archive=Archive.shared
+ @StateObject private var reader=ArchiveReader()
+ var body: some View {
+   VStack(alignment:.leading,spacing:10){
+    HStack {
+      Text(log.paused || !archive.enabled ? "后台整理已暂停" : archive.status).foregroundStyle(.secondary)
+      Spacer()
+      if archive.busy {ProgressView().controlSize(.small)}
+      Toggle("本机自动整理",isOn:$archive.enabled).toggleStyle(.switch)
+    }
+    Text("按北京时间生成每日摘要和 JSON 明细，仅处理已入库记录。自动识别截图与中文录音，结果保存在加密库。首次可能需下载语言包。").font(.caption).foregroundStyle(.secondary)
+    HStack {
+      DatePicker("日期",selection:$reader.date,displayedComponents:.date).labelsHidden().environment(\.timeZone,TimeZone(secondsFromGMT:28800)!)
+      Button {reader.read()} label:{Label("阅读摘要",systemImage:"doc.text")} .buttonStyle(.glass)
+      Button("打开档案目录"){reader.show()}
+      Button("重新整理当天"){reader.requested=true;archive.step(log,day:dayKey(reader.date))}.disabled(archive.busy || !archive.enabled || log.paused)
+      if archive.failures>0 {Button("重试识别"){archive.step(log,retry:true)}.disabled(archive.busy || !archive.enabled || log.paused)}
+    }
+    if !reader.tip.isEmpty {Text(reader.tip).font(.caption)}
+    if !reader.content.isEmpty {
+      ScrollView {Text(verbatim:reader.content).textSelection(.enabled).font(.body).lineSpacing(5).frame(maxWidth:.infinity,alignment:.leading)}.frame(height:290)
+      Button("收起摘要"){reader.content="";reader.requested=false}
+    }
+   }.onAppear{reader.date=log.date}
+    .onChange(of:archive.revision){_,_ in
+      if reader.requested || !reader.content.isEmpty {reader.read()}
+    }
+ }
+}
+@MainActor final class ArchiveReader:ObservableObject {
+ @Published var content=""
+ @Published var tip=""
+ var requested=false
+ @Published var date=Date(){didSet{content="";tip="";requested=false}}
+ var folder:URL {Worker.liveStore.appendingPathComponent("Daily")}
+ func show(){
+   do {try Worker.checkStore();guard fm.fileExists(atPath:folder.path),NSWorkspace.shared.open(folder) else{throw VoiceFailure.missing};tip=""}
+   catch {tip="暂时没有可打开的档案。"}
+ }
+ func read(){
+   requested=false
+   let day=dayKey(date)
+   do {try Worker.checkStore();content=try String(contentsOf:folder.appendingPathComponent(day+".md"),encoding:.utf8);tip=day}
+   catch {content="";tip="这一天尚无摘要。已入库记录会在下一轮整理。"}
+ }
+}
+
+// Runs a bundled synthetic label only. User files are never opened for diagnostics.
+enum ArchiveCheck {
+ static func probe() async -> String {
+    var vision=false
+    if let url=Bundle.main.url(forResource:"Check",withExtension:"png"),let executable=Bundle.main.executableURL {
+        let p=Process(),out=Pipe()
+        p.executableURL=executable
+        p.arguments=["--extract-image",url.path]
+        p.standardOutput=out;p.standardError=FileHandle.nullDevice
+        do {
+           try p.run()
+           let bytes=out.fileHandleForReading.readDataToEndOfFile()
+           p.waitUntilExit()
+           if p.terminationStatus==0,let info=try JSONSerialization.jsonObject(with:bytes) as? [String:Any],let t=info["text"] as? String {
+               vision=t.uppercased().contains("LIFELOG")
+           }
+        }catch{}
+    }
+    let supported=await SpeechTranscriber.supportedLocale(equivalentTo:Locale(identifier:"zh-CN"))
+    let installed=await SpeechTranscriber.installedLocales
+    let speech=supported.map{installed.contains($0) ? "中文语音模型已安装":"中文语音模型待下载"} ?? "中文语音模型不可用"
+    return (vision ? "截图识别正常":"截图识别待检查")+" · "+speech
+ }
+}

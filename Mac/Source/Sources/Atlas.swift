@@ -1,0 +1,143 @@
+import SwiftUI
+import Combine
+struct Evidence:Codable {
+ let title,text,label:String
+ let refs:[String]
+}
+struct Turn:Codable {
+ let question,answer:String
+ let sources:[Evidence]
+}
+struct AtlasData:Decodable {
+ let blocks:[Evidence],options:[String],key:String,count:Int,turns:[Turn],model:Bool,free:Int
+}
+@MainActor final class AtlasStore:ObservableObject {
+ @Published var data:AtlasData?
+ @Published var busy=false; @Published var error=""
+ @Published var text=""
+ func load(_ reserve:Int,_ mode:String,_ key:String="",_ state:String="",_ q:String=""){
+    guard !busy else{return}
+    guard !Archive.shared.busy else{error="后台正在整理，完成后请重试";return}
+    busy=true;MemoryStore.active+=1;error=""
+    let payload=["atlas":"1","mode":mode,"key":key,"state":state,"q":q]
+    MemoryStore.queue.async {
+      do {
+        let result=try JSONDecoder().decode(AtlasData.self,from:Worker.call("memory",["--reserve-mib",String(reserve)],input:JSONEncoder().encode(payload)))
+        DispatchQueue.main.async {
+          self.data=result;self.busy=false;MemoryStore.active-=1
+          if mode=="ask" {self.text=""}
+        }
+      } catch {
+        DispatchQueue.main.async {self.error=error.localizedDescription;self.busy=false;MemoryStore.active-=1}
+      }
+    }
+ }
+}
+struct References:View {
+ let ids:[String]
+ @ObservedObject var original:MemoryStore
+ @AtlasState private var limit=8
+ var body:some View {
+   if ids.count==1,let id=ids.first {
+     Button("查看原文"){original.load(256,id:id)}.buttonStyle(.link)
+   } else if !ids.isEmpty {
+     DisclosureGroup("查看 \(ids.count) 条依据"){
+       LazyVGrid(columns:[GridItem(.adaptive(minimum:84))],alignment:.leading){
+          ForEach(0..<min(limit,ids.count),id:\.self){i in
+             Button("来源 \(i+1)"){original.load(256,id:ids[i])}.buttonStyle(.link)
+          }
+       }
+       if limit<ids.count {Button("显示更多"){limit+=24}}
+     }
+   }
+ }
+}
+struct Knowledge:View {
+ @ObservedObject var log:Journal
+ @StateObject var store=AtlasStore()
+ @StateObject private var original=MemoryStore()
+ @ObservedObject private var archive=Archive.shared
+ @AtlasState private var mode="topics"; @AtlasState private var filter=""; @AtlasState private var edit=""; @AtlasState private var draft=""
+ @AtlasState private var limit=30
+ @AtlasState private var managing=false
+ private func refresh(){store.load(log.reserve,mode,"",managing ? "管理":"")}
+ private var tools:some View {
+   VStack(alignment:.leading,spacing:12){
+     HStack {
+       Text("长期记忆").font(.title3.bold())
+       Spacer()
+       if store.busy || original.busy {ProgressView().controlSize(.small)}
+       Button("刷新"){refresh();original.load(log.reserve,mode:"status")}
+     }
+     if let d=store.data {
+       Text("\(d.count) 条有效记忆   ·   可用 \(d.free) MiB   ·   Qwen "+(d.model ? "已就绪":"待安装")).foregroundStyle(.secondary)
+     }
+     if let r=original.result {
+       ProgressView(value:Double(r.ready),total:Double(max(1,r.total)))
+       Text("BGE 中文索引  \(r.ready) / \(r.total) 段   "+r.warning)
+     }
+     HStack {
+       Toggle("空闲时更新",isOn:$original.automatic).toggleStyle(.switch)
+       Spacer()
+       Button("继续索引"){original.load(log.reserve,mode:"update")}
+       Button("重建向量"){original.load(log.reserve,mode:"rebuild")}
+     }
+     Toggle("本机自动整理",isOn:$archive.enabled).toggleStyle(.switch)
+     ResourceLine()
+     Text(archive.busy ? "正在整理":archive.enabled ? archive.status:"已暂停自动整理")
+     if archive.failures>0 {Button("重试识别"){archive.step(log,retry:true)}}
+   }.font(.callout).padding(18).glass(18,raised:true)
+ }
+ @ViewBuilder private func card(_ b:Evidence)->some View {
+   VStack(alignment:.leading,spacing:9){
+     HStack {Text(verbatim:b.title).font(.headline);Spacer();Text(b.label).foregroundStyle(.secondary).font(.caption)}
+     Text(verbatim:b.text).textSelection(.enabled).lineSpacing(3)
+     HStack(alignment:.top) {
+       References(ids:b.refs,original:original)
+       if mode=="cards",let id=b.refs.first {
+         Spacer()
+         Menu("管理"){
+           Button("纠正"){edit=id;draft=b.text}
+           ForEach(["隐藏","排除","恢复"],id:\.self){action in
+             Button(action){store.load(log.reserve,"review",id,action=="恢复" ? "":action)}
+           }
+         }.fixedSize()
+       }
+     }
+     if mode=="cards",edit==b.refs.first {
+       TextField("只修改派生记忆",text:$draft,axis:.vertical).lineLimit(1...5)
+       HStack {
+         Button("取消"){edit=""}
+         Button("保存纠正"){store.load(log.reserve,"review",edit,"纠正",draft);edit=""}.disabled(draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+       }
+     }
+   }.padding(16).glass(15)
+ }
+ var body:some View {
+   VStack(alignment:.leading,spacing:14){
+     DisclosureGroup("索引与后台任务"){tools}
+     Picker("视图",selection:$mode){
+       Text("主题关联").tag("topics");Text("记忆管理").tag("cards");Text("每日 · 周报 · 月报").tag("period")
+     }.pickerStyle(.segmented).labelsHidden().onChange(of:mode){_,_ in limit=30;filter="";edit="";store.data=nil;refresh()}
+     if mode=="cards" {Text("隐藏和排除会同时停止后续检索与洞察。恢复后使用原始内容。已有对话保留当时的回答。").font(.caption).foregroundStyle(.secondary);Toggle("显示已隐藏和已排除的记忆",isOn:$managing).onChange(of:managing){_,_ in refresh()}}
+     if mode=="period",let d=store.data,!d.options.isEmpty {
+       Picker("档案",selection:Binding(get:{d.key},set:{store.load(log.reserve,mode,$0)})){
+         ForEach(d.options,id:\.self){Text($0)}
+       }
+       Text("周一开始 · 与上一自然周期比较 · 前台时长不代表专注时长").font(.caption).foregroundStyle(.secondary)
+     } else {TextField("筛选主题或摘录",text:$filter).textFieldStyle(.roundedBorder)}
+     if store.busy {ProgressView("正在读取本机资料…")}
+     if !store.error.isEmpty || !original.error.isEmpty {Text(store.error+original.error).foregroundColor(.orange);Button("重试"){refresh()}}
+     if let d=store.data {
+       let items=d.blocks.filter{filter.isEmpty || ($0.title+$0.text).localizedCaseInsensitiveContains(filter)}
+       Text("\(d.count) 条记忆  ·  \(items.count) 项   自动归类仅供参考").font(.callout).foregroundStyle(.secondary)
+       LazyVStack(spacing:12){
+         ForEach(0..<min(items.count,limit),id:\.self){i in card(items[i])}
+         if items.count>limit {Button("显示更多"){limit+=30}}
+       }
+     }
+   }.disabled(store.busy || original.busy).sheet(item:$original.selected){OriginalView(row:$0)}
+    .onAppear{if store.data==nil {refresh();original.load(log.reserve,mode:"status")}}
+ }
+}
+typealias AtlasState<Value> = SwiftUI.State<Value>

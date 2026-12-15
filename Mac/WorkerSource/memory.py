@@ -1,0 +1,254 @@
+"""Offline retrieval. Cache contains only hashes and unit vectors, never raw queries."""
+import array,collections,datetime as dt,hashlib,json,math,os,re,sqlite3,subprocess,unicodedata,contextlib
+from pathlib import Path
+import ctypes
+MODEL=Path.home()/'Library/Application Support/LifeLogModels/BGE-zh-small-1'
+SIZE=2048
+SOURCES={'网页':('web','article','share'),'截图':('image',),'语音':('voice',),'随记':('note',)}
+def normalize(text):
+ return unicodedata.normalize('NFKC',text).casefold()
+def tokens(text,vocab):
+ result=[101]
+ for word in re.findall(r'[\u3400-\u9fff]|[a-z0-9]+|[^\s]',normalize(text)):
+    if word in vocab:result.append(vocab[word])
+    elif len(word)>100:result.append(100)
+    else:
+        pos=0;part=[]
+        while pos<len(word):
+            for end in range(len(word),pos,-1):
+                key=('##' if pos else '')+word[pos:end]
+                if key in vocab:
+                    part.append(vocab[key]);pos=end;break
+            else:
+                part=[100];break
+        result.extend(part)
+    if len(result)>=255:break
+ return result[:255]+[102]
+def idle_guard():
+ idle=ctypes.CDLL('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics').CGEventSourceSecondsSinceLastEventType
+ idle.restype=ctypes.c_double
+ idle.argtypes=[ctypes.c_int,ctypes.c_uint32]
+ def check():
+    if idle(0,0xffffffff)<30:raise InterruptedError('已让出资源')
+ return check
+def embed(texts):
+ if not texts:return []
+ vocab={w:i for i,w in enumerate((MODEL/'vocab.txt').read_text().split('\n'))}
+ encoded=[tokens(t,vocab) for t in texts]
+ payload=''.join(str(len(t))+' '+' '.join(map(str,t))+'\n' for t in encoded)
+ r=subprocess.run(['/usr/bin/nice','-n','12',str(MODEL/'Embed'),str(MODEL/'model.onnx')],input=payload.encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=20,check=True)
+ if len(r.stdout)!=SIZE*len(texts):raise ValueError('向量长度异常')
+ return [r.stdout[i:i+SIZE] for i in range(0,len(r.stdout),SIZE)]
+def vector(buf):return array.array('f',buf)
+# Use the system BLAS for 512-dimensional cosine products.
+try:
+ _dot=ctypes.CDLL('/System/Library/Frameworks/Accelerate.framework/Accelerate').cblas_sdot
+ _dot.restype=ctypes.c_float
+ _dot.argtypes=[ctypes.c_int,ctypes.c_void_p,ctypes.c_int,ctypes.c_void_p,ctypes.c_int]
+except (OSError,AttributeError):_dot=None
+def dot(a,b):
+ if len(a)!=len(b):raise ValueError('向量长度异常')
+ if _dot:return _dot(len(a),a.buffer_info()[0],1,b.buffer_info()[0],1)
+ return sum(i*j for i,j in zip(a,b))
+
+def intent(raw,source,today):
+ q=normalize(raw.strip())
+ if len(q)>2 and (q[0],q[-1]) in [('“','”'),('"','"')]:
+    return q[1:-1],source,None,None,(0,24),source if source in SOURCES else ''
+ delta=dt.timedelta(days=1)
+ mon=today-delta*today.weekday()
+ first=today.replace(day=1)
+ ranges={'今天':(today,today+delta),'昨天':(today-delta,today),'前天':(today-2*delta,today-delta),
+         '本周':(mon,today+delta),'这周':(mon,today+delta),'上周':(mon-7*delta,mon),
+         '上个月':((first-delta).replace(day=1),first),'上月':((first-delta).replace(day=1),first),
+         '本月':(first,today+delta),'最近一周':(today-6*delta,today+delta),'最近7天':(today-6*delta,today+delta)}
+ start=end=None;hours=(0,24);filters=[]
+ q=q.replace('上个星期','上周').replace('上星期','上周').replace('这几天','最近7天').replace('最近一个月','最近30天').replace('近一个月','最近30天').replace('最近两周','最近14天')
+ span=re.search(r'(?:最近|过去|近)(\d{1,3})(天|周|个月)',q)
+ if span:
+    n=int(span[1])*{'天':1,'周':7,'个月':30}[span[2]]
+    if n<1:raise ValueError('请检查天数')
+    ranges={span[0]:(today-(n-1)*delta,today+delta),**ranges}
+ ranges['最近']=(today-13*delta,today+delta)
+ m=re.search(r'(?<!\d)(?:(\d{4})[-年/](\d{1,2})[-月/](\d{1,2})|(\d{1,2})月(\d{1,2}))[日号]?(?!\d)',q)
+ if m:
+    try:start=dt.date(int(m[1] or today.year),int(m[2] or m[4]),int(m[3] or m[5]));end=start+delta
+    except (ValueError,OverflowError):raise ValueError('请检查日期')
+    filters.append(str(start));q=q[:m.start()]+' '+q[m.end():]
+    other=re.search(r'\s*(?:到|至|~|—|-)\s*(?:(?:(\d{4})[-年/])?(\d{1,2})[-月/])?(\d{1,2})[号日]?(?!\d)',q[m.start():])
+    if other:
+        end=dt.date(int(other[1] or start.year),int(other[2] or start.month),int(other[3]))+delta
+        if end<=start:raise ValueError('结束日期早于开始日期')
+        filters.append('至 '+str(end-delta));q=q[:m.start()]+' '+q[m.start()+other.end():]
+ else:
+    for key,interval in ranges.items():
+        if key in q:
+            start,end=interval;filters.append(key);q=q.replace(key,' ');break
+ for key,span in [('凌晨',(0,6)),('早上',(5,10)),('上午',(6,12)),('中午',(11,14)),('下午',(12,18)),('晚上',(18,24))]:
+    if key in q:hours=span;q=q.replace(key,' ');filters.append(key);break
+ if source=='全部':
+    names=[k for k,v in [('截图','截图|截屏'),('语音','语音|录音'),('随记','随记|笔记'),('网页','网页|网站')] if re.search(v,q)]
+    if len(names)>1:
+        source='+'.join(names);filters.append(source)
+        q=re.sub('截图|截屏|语音|录音|随记|笔记|网页|网站',' ',q)
+        q=re.sub(r'\s+(?:以及|和|与|或|、)\s+',' ',q)
+ for name,pattern in [('截图','截图|截屏|屏幕快照'),('语音','语音|录音'),('随记','随记|笔记|随手记'),('网页','网页|网站|浏览记录|文章')]:
+    if re.search(pattern,q) and source in ('全部',name):
+        source=name;q=re.sub(pattern,' ',q);break
+ if source in SOURCES:filters.append(source)
+ q=re.sub(r'我研究过|帮我回顾|所有记录|研究过|我之前看到|看到的|我最近|帮我找一下|帮我找找|帮我找|找一下|找找|帮我查一下|我之前|我曾经|我看过|我浏览过|看过|浏览过|访问过|我说过|我提到过|提到过|提到|讲的是|说的是|讲过|有关|关于|写过|记录过|那一张|那一条|哪一条|有哪些|哪些|哪一张|是什么|在哪里|在哪儿|相关',' ',q)
+ q=re.sub(r'(?<=[a-z0-9一-龥])(?:以及|并且|同时包含|而且)(?=[a-z0-9一-龥])',' + ',q)
+ q=' '.join(w.strip(' ,。?') for w in q.split()).strip()
+ q=re.sub(r'^(?:我在|之前的|之前|那一篇|那张|那个|那条|那段|那篇|里面|里的|的|里|说过|说的|写的|一张|一条|一段|一篇| )+','',q)
+ q=re.sub(r'(?:的|了吗|吗|那条|那张|那篇|那段|那个| )+$','',q)
+ return q,source,start,end,hours,' · '.join(filters)
+
+def content(e):
+ if e['kind']=='image':return ((e['recognized'] or '')+e.get('visual','')).strip()
+ if e['kind']=='voice':return (e['transcript'] or '').strip()
+ body=e['body']
+ if e['kind']=='web':body=re.sub(r'前台采样 \d+ ms$','',body)
+ return ((e['app']+'\n' if e['kind'] in ('web','article') else '')+body).strip()
+
+def row(e,text,reason):
+ return dict(id=e['id'],when=e['when'][:19].replace('T',' '),label=e['label'],device=e['device'],
+             title=e['app'],text=text,reason=reason,source=e['source'],path='',warning='')
+def detail(home,api,e):
+ r=row(e,e['body'],'原始记录')
+ if e['kind'] in ('image','voice'):
+    r['text']=content(e) or '暂无识别文字'
+    try:
+        api.check_object(home,e['digest'],e['ext'])
+        r['path']=e['path']
+    except (ValueError,OSError,TypeError):r['warning']='原件缺失或校验失败，已禁止打开'
+ return r
+
+def chunks(t):
+ for i in range(0,len(t),155):
+    part=t[i:i+180]
+    yield hashlib.sha256(part.encode()).digest(),part
+    if i+180>=len(t):break
+
+def index(home,parts,query,batch,reserve,available,candidates=None,guard=None):
+ path=home/'Memory-BGE1.sqlite3'
+ scores={};known=set();warning=''
+ try:
+    if path.is_symlink():raise ValueError()
+    with contextlib.closing(sqlite3.connect(str(path),timeout=2)) as db:
+        db.execute('PRAGMA trusted_schema=OFF')
+        db.execute('PRAGMA temp_store=MEMORY')
+        db.execute('CREATE TABLE IF NOT EXISTS vectors(k BLOB PRIMARY KEY,v BLOB NOT NULL) WITHOUT ROWID')
+        known={k for k, in db.execute('SELECT k FROM vectors WHERE length(v)=2048') if k in parts}
+        todo=[k for k in parts if k not in known][:batch]
+        if todo and available(home)<(max(256,reserve)+8)*1048576:
+            todo=[];warning='可用空间不足，暂停更新'
+        if guard:
+            for pos in range(0,len(todo),6):
+                guard()
+                chunk=todo[pos:pos+6]
+                data=embed([parts[k] for k in chunk])
+                with db:db.executemany('INSERT OR REPLACE INTO vectors VALUES(?,?)',zip(chunk,data))
+                known.update(chunk)
+            todo=[]
+        else:data=embed(([query] if query else [])+[parts[k] for k in todo])
+        if query:q=vector(data.pop(0))
+        if todo:
+            with db:db.executemany('INSERT OR REPLACE INTO vectors VALUES(?,?)',zip(todo,data))
+            known.update(todo)
+        if query:
+            db.execute('CREATE TEMP TABLE wanted(k BLOB PRIMARY KEY) WITHOUT ROWID')
+            db.executemany('insert into wanted values(?)',((k,) for k in known if candidates is None or k in candidates))
+            for k,v in db.execute('SELECT k,v FROM wanted CROSS JOIN vectors USING(k)'):
+                if k in known:scores[k]=dot(q,vector(v))
+        if not (MODEL/'Embed').is_file():warning='本地模型未安装'
+ except (sqlite3.Error,subprocess.SubprocessError,OSError,ValueError):
+    warning='本地模型或索引暂不可用，仍可按原词与时间搜索'
+ return scores,len(known),warning
+
+def visual(con,entries):
+ if not con.execute("select 1 from sqlite_master where name='local_media'").fetchone():return
+ labels={'cat':'猫','dog':'狗','beach':'海滩','sea':'海','mountain':'山','food':'食物','car':'汽车','flower':'花','sky':'天空','tree':'树','animal':'动物','building':'建筑','person':'人','screenshot':'截图','bird':'鸟','water':'水','forest':'森林','sunset':'日落'}
+ for e in entries:
+    if e['kind']!='image':continue
+    row=con.execute("select payload from local_media where hash=? and kind='image' and state in ('done','no_text')",(e['digest'],)).fetchone()
+    if row:
+        tags=[x['label'] for x in json.loads(row[0]).get('visual_hypotheses',[]) if x.get('confidence',0)>=0.6]
+        if tags:e['visual']='\n视觉推测：'+'、'.join(t+labels.get(t.lower(),'') for t in tags)
+def run(con,home,api,args,request):
+ entries=api.events(con,home,args.day,all_days=True,memory_only=not args.item,item_id=args.item)
+ visual(con,entries)
+ if args.item:
+    if not entries:raise ValueError('当前资料库中找不到该记录')
+    e=entries[0];result=detail(home,api,e)
+    result['nearby']=[dict(id=i,title=api.string_at(at)[11:19]+' · '+api.TITLE.get(kind,kind)+' '+app) for i,at,kind,app in con.execute('select id,at,kind,app from items where at between ? and ? and id!=? order by abs(at-?) limit 8',(e['at']-900000,e['at']+900000,e['id'],e['at']))]
+    if e['kind']=='article':
+        line=e['body'].split('\n')[0]
+        if re.fullmatch('https://'+re.escape(e['app'])+r'/[A-Za-z0-9_./-]*',line):result['url']=line
+    return result
+ raw=request.get('q','').strip()[:240]
+ q,source,start,end,hours,filters=intent(raw,request.get('source','全部'),api.local(api.now()).date())
+ literal=len(raw)>2 and (raw[0],raw[-1]) in [('“','”'),('"','"')]
+ parts={};records=[];blank=0
+ devices=[d for d in ('iphone','mac') if not literal and re.search(r'(?<![a-z])'+d+r'(?![a-z])',q)]
+ for d in devices:q=q.replace(d,'').strip(' 的');filters+=' · '+d
+ reviews={}
+ if con.execute("select 1 from sqlite_master where name='ll_review'").fetchone():reviews={i:(s,t) for i,s,t in con.execute('select * from ll_review')}
+ allowed={k for src in source.split('+') for k in SOURCES.get(src,())}
+ for e in entries:
+    if getattr(args,'guard',None) and len(parts)%128==0:args.guard()
+    state,edit=reviews.get(e['id'],('',''))
+    if state in ('隐藏','排除'):continue
+    t=edit or content(e)
+    if edit:e['edited']=edit
+    if not t:blank+=1
+    units=list(chunks(t));parts.update(units)
+    if args.auto or request.get('mode')=='status':continue
+    when=api.local(e['at'])
+    if allowed and e['kind'] not in allowed:continue
+    if devices and e['device'].lower() not in devices:continue
+    if start and not start<=when.date()<end:continue
+    if not hours[0]<=when.hour<hours[1]:continue
+    records.append((e,units))
+ if request.get('mode')=='rebuild':
+    if api.available(home)<(max(256,args.reserve_mib)+8)*1048576 or not (MODEL/'Embed').is_file():raise ValueError('模型或可用空间不足，保留现有索引')
+    path=home/'Memory-BGE1.sqlite3'
+    if path.is_file() and not path.is_symlink():
+        with contextlib.closing(sqlite3.connect(str(path))) as db:
+            with db:db.execute('DELETE FROM vectors')
+ batch=24 if args.auto else {'status':0,'update':48,'rebuild':48}.get(request.get('mode'),12)
+ scores,ready,warning=index(home,parts,'' if literal else q,batch,args.reserve_mib,api.available,{k for _,units in records for k,_ in units},getattr(args,'guard',None))
+ hits=[];terms=[w for w in q.split() if w!='+'];grams={q[i:i+2] for i in range(len(q)-1)}
+ for e,units in records:
+    best=None
+    if q:
+        if literal:
+            text=e.get('edited') or content(e);pos=normalize(text).find(q)
+            if pos>=0:best=(1,text[max(0,pos-50):pos+len(q)+90],'精确短语')
+        if ' + ' in q and not literal and terms and all(w in normalize(e.get('edited') or content(e)) for w in terms):
+            best=(1,next((part for k,part in units if terms[0] in normalize(part)),''),'原词匹配')
+        for k,part in ([] if literal else units):
+            s=normalize(part);sim=scores.get(k,0)
+            exact=all(w in s for w in terms)
+            if not exact and (sim<0.44 or ' + ' in q):continue
+            score=sim+int(exact)+0.32*sum(g in s for g in grams)/max(1,len(grams))
+            if best is None or score>best[0]:best=(score,part,'原词匹配' if exact else '语义相近')
+    elif filters or not raw:
+        best=(0,units[0][1] if units else '暂无识别文字','按时间' if filters else '最近记录')
+    if best:
+        excerpt=best[1]
+        if e['kind'] in ('article','web') and excerpt.startswith(e['app']+'\n'):
+            excerpt=excerpt[len(e['app'])+1:]
+        elif e['kind']=='web' and excerpt==e['app']:excerpt='仅记录域名'
+        entry=row(e,excerpt,'用户纠正' if e.get('edited') else best[2])
+        entry['similarity']=max((scores.get(k,0) for k,_ in units),default=0);entry['identity']=(e['kind'],normalize(e.get('edited') or content(e)) or e['id'])
+        hits.append((best[0],entry))
+ hits.sort(key=lambda pair:-pair[0])
+ unique={}
+ for score,r in hits:
+    key=r.pop('identity')
+    if key in unique:unique[key][1]['copies'].append(dict(id=r['id'],title=r['when']+' · '+r['label']))
+    else:r['copies']=[];unique[key]=(score,r)
+ hits=list(unique.values())
+ offset=max(0,int(request.get('offset',0)))
+ return dict(ready=ready,total=len(parts),blank=blank,count=len(hits),filters=filters,term=q,
+             warning=warning,rows=[r for _,r in hits[offset:offset+30]])

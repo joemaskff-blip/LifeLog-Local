@@ -1,3 +1,13 @@
+# LifeLog Local 0.12.0
+
+[Current Mac source, installation and handoff](Mac/README.md) · [简体中文](README.zh-CN.md)
+
+On Apple Silicon with macOS 26+, run `bash Mac/Start.command`. This release adds local Qwen chat with source citations, BGE search, editable memory, daily/weekly/monthly insights and opt-in Dia article capture. See the linked instructions for model setup. Back up and lock your vault before changing versions.
+
+## Legacy 0.5 demo and compatibility build
+
+The documentation below describes the original 0.5 interface and older macOS build. On Apple Silicon with macOS 26+, the root launcher selects 0.12.0.
+
 ![LifeLog Local — A private timeline for macOS](docs/images/cover.svg)
 
 <p align="center">
@@ -16,7 +26,7 @@
 
 ![LifeLog Local in light mode showing Mac notes and iPhone events in chronological context](docs/images/timeline.png)
 
-*SwiftUI dashboard with 18 simulated events. The interface and daily reports are in Simplified Chinese. [0.5.0 source preview](VERSION) · [macOS 13+](#build-the-mac-app) · [Build checks](https://github.com/joemaskff-blip/LifeLog-Local/actions/workflows/checks.yml) · [MIT](LICENSE)*
+*SwiftUI dashboard with 18 simulated events. The interface and daily reports are in Simplified Chinese. 0.5.0 source preview · [macOS 13+](#build-the-mac-app) · [Build checks](https://github.com/joemaskff-blip/LifeLog-Local/actions/workflows/checks.yml) · [MIT](LICENSE)*
 
 ## Find something you saved
 
