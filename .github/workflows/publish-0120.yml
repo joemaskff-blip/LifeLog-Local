@@ -1,0 +1,23 @@
+name: Publish LifeLog Local v0.12.0
+on:
+  push:
+    branches: [publish-v0.12.0]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'joemaskff-blip/LifeLog-Local' && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify public files and publish the tested commit
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          gh release create v0.12.0 --repo joemaskff-blip/LifeLog-Local --target 83e7055dfc977278b8b7518439fc8720945e8479 --title 'LifeLog Local 0.12.0 · 本地 AI 对话与长期记忆' --notes-file NOTES.md LifeLog-0.12.0-macOS-arm64.zip LifeLog-0.12.0-Source.zip AGENT-HANDOFF.md SHA256SUMS

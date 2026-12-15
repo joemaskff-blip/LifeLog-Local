@@ -1,0 +1,32 @@
+# LifeLog Local v0.12.0 · Agent handoff / 开发交接
+
+Repository https://github.com/joemaskff-blip/LifeLog-Local
+Commit 83e7055dfc977278b8b7518439fc8720945e8479
+
+## 接棒提示词
+
+请从此提交或附件 LifeLog-0.12.0-Source.zip 接管，先读 Mac/README.md。新版位于 Mac/，根目录 Core、Sources、Tests 保留 0.5 兼容版。在隔离目录构建与测试。原始数据只读保留，不上传真实记录、截图、录音、密钥、签名快捷指令或备份。使用合成数据复现问题。报告区分已验证、待验证和未实现。
+
+## Reproduce
+
+Verify the three assets with shasum -a 256 -c SHA256SUMS. Use an Apple Silicon Mac running macOS 26+, Apple Command Line Tools and a graphical login. The app is ad hoc signed, not notarized. Start in the extracted source root. Skip model installation if matching models are already installed. Download scripts need network access. Inference runs locally.
+
+    cd Mac
+    bash install-bge.command
+    bash install-qwen.command
+    bash Start.command --build-only
+    /usr/bin/python3 -B -m unittest discover
+    /usr/bin/python3 -B model_test.py
+    /usr/bin/python3 -IB idle_test.py
+    /usr/bin/python3 -B bench120.py
+    LifeLog.app/Contents/MacOS/LifeLog --vault-smoke-test
+    LifeLog.app/Contents/MacOS/LifeLog --render-samples
+
+The public source passed the Swift smoke checks, 49 Python regression tests and the synthetic local model test on a development Mac. The legacy CI workflow does not verify the 0.12 app. Fresh-machine model downloads, live Dia permissions, device imports, extended idle runs and long-term power use need independent testing.
+
+## Code map
+
+- Mac/Source/Sources contains SwiftUI. Assistant.swift handles chat, Atlas.swift manages memory, Memory.swift displays citations, Archive.swift coordinates background work, Dia.swift and Article.swift handle opt-in capture.
+- Mac/WorkerSource is copied into the app by Mac/Start.command. Edit the source and rebuild. lifelog.py provides IPC and vault operations, memory.py handles BGE and lexical search, atlas.py handles cards, reports and chats, analysis.py and layers.py handle offline inference and daily archives.
+- SQLite user_version remains 3. Additive ll_* tables store derived memories, corrections, reports and chats. The vector cache is rebuildable. Older builds do not honor new exclusions. Never migrate a live vault during tests.
+- Answers use checked excerpts. Vision tags complement OCR. Topic, person and pending-plan labels are heuristic. Priorities include retrieval quality, multi-turn scope, actual permissions, interruption recovery and reducing whole-library scans. No full image embeddings or guaranteed task completion inference.
