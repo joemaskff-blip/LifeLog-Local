@@ -5,6 +5,7 @@ import collections
 import contextlib
 import datetime as dt
 import errno
+import fcntl
 import hashlib
 import html
 import json
@@ -214,8 +215,8 @@ def database(home):
         con.execute("PRAGMA synchronous=FULL")
         con.execute("PRAGMA trusted_schema=OFF")
         version=con.execute("PRAGMA user_version").fetchone()[0]
-        if version>3:
-            raise ValueError("数据库版本较新，请先更新应用")
+        if version not in (0,1,2,3):
+            raise ValueError("数据库版本较新或无效，请核对备份与应用版本")
         if version<2:migrate(con)
         if version<3:upgrade3(con,home)
         visibility_module().ensure(con)
@@ -1595,12 +1596,89 @@ def run(args):
             if args.restart:
                 recognition.retry(con,args.item,"ocr",now())
             return process_ocr(con,home,args.item)
+@contextlib.contextmanager
+def _coord_file(root,name,create=False):
+    flags=os.O_RDWR|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC
+    fd=os.open(root/name,flags|(os.O_CREAT if create else 0),0o600)
+    try:
+        st=os.fstat(fd)
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid()
+                or st.st_nlink!=1 or st.st_mode & 0o077):
+            raise ValueError("资料库会话文件权限异常")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def session_gate(root,control,parent,inode):
+    """Keep the vault generation stable across host crashes and normal lock.
+
+    Session.lock is held exclusively by the GUI across all user operations.
+    Worker.lock is independent, so workers from ONE session can proceed in
+    parallel. A new unlock or detach cannot run while an orphan is still busy.
+    These are coordination checks, not authorization against the same OS user.
+    """
+    if not parent or parent<=1 or not inode or os.getppid()!=parent:
+        raise ValueError("应用会话已失效，请从 LifeLog 重新操作")
+    directory=root.lstat()
+    if (not stat.S_ISDIR(directory.st_mode) or directory.st_uid!=os.getuid()
+            or directory.st_mode & 0o077):
+        raise ValueError("资料库目录权限异常")
+    with _coord_file(root,"Session.lock") as session:
+        if str(os.fstat(session).st_ino)!=inode:
+            raise ValueError("资料库会话锁已被替换")
+        with _coord_file(root,"Worker.lock",create=True) as gate:
+            try:
+                fcntl.flock(gate,(fcntl.LOCK_EX if control else fcntl.LOCK_SH)|fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError("仍有后台任务或资料库切换正在进行，请等待完成后重试") from None
+            # Never proceed just because a lock file exists after a crash.
+            try:fcntl.flock(session,fcntl.LOCK_SH|fcntl.LOCK_NB)
+            except BlockingIOError:pass
+            else:raise ValueError("资料库会话没有被应用锁定")
+            if (os.getppid()!=parent
+                    or not os.path.samestat(directory,root.lstat())
+                    or not os.path.samestat(os.fstat(session),(root/"Session.lock").lstat())
+                    or not os.path.samestat(os.fstat(gate),(root/"Worker.lock").lstat())):
+                raise ValueError("资料库会话已变化，请重新打开")
+            yield
+
+
+def run_session(args):
+    target=Path(args.home).expanduser().absolute()
+    control=args.cmd in ("vault-open","vault-create","vault-lock")
+    if not control and args.vault_id is None:
+        # The isolated test CLI must never open an unlocked production
+        # Records tree merely because the caller omitted --vault-id.
+        resolved=target.resolve()
+        if any((p.name==vault.STORE and p.parent.name==vault.MOUNT)
+               for p in (resolved,*resolved.parents)) or (resolved/vault.MARK).exists():
+            raise ValueError("加密资料库必须从已解锁的应用访问")
+        if args.session_parent is not None or args.session_inode is not None:
+            raise ValueError("缺少资料库会话标识")
+        return run(args)
+    if control:
+        root=target
+    else:
+        if not args.vault_id:
+            raise ValueError("资料库标识为空")
+        store=target.parent if target.name.startswith("Restored-") else target
+        if store.name!=vault.STORE or store.parent.name!=vault.MOUNT:
+            raise ValueError("目标不在当前加密卷中")
+        root=store.parent.parent
+    with session_gate(root,control,args.session_parent,args.session_inode):
+        return run(args)
+
+
 def main():
     os.umask(0o077)
     p=argparse.ArgumentParser()
     p.add_argument("cmd",choices=["memory","center","analyze","archive-read","hold-batches","retry-held","vault-open","vault-create","vault-lock","seal","unseal","decide","drain","scan","list","daily","log","backup","statistics","research-study","ocr-control","ocr-run","trade-intake","mt5-import","mt5-day","audit","receipts","restore"])
     p.add_argument("--home",required=True)
     p.add_argument("--vault-id")
+    p.add_argument("--session-parent",type=int)
+    p.add_argument("--session-inode")
     p.add_argument("--item")
     p.add_argument("--csv")
     p.add_argument("--source")
@@ -1630,7 +1708,7 @@ def main():
     p.add_argument("--offset",type=int,default=0)
     args=p.parse_args()
     if args.day is None and args.cmd!="analyze":args.day=local(now()).date().isoformat()
-    try: print(json.dumps(run(args),ensure_ascii=False))
+    try: print(json.dumps(run_session(args),ensure_ascii=False))
     except (OSError,ValueError,sqlite3.Error,KeyError) as e:
         if args.cmd in ("backup","seal","restore","unseal") and isinstance(e,(OSError,sqlite3.Error)):
             label="恢复" if args.cmd in ("restore","unseal") else "备份"

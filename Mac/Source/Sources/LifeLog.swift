@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 import Combine
 
@@ -657,9 +658,16 @@ struct Dashboard: View {
         }
         group("语音随记","waveform") {VoicePanel(log:log)}
         group("外部只读访问","lock.shield") { LocalReadSettings() }
-        group("采集保护","hand.raised") {
+        group("安装与版本","shippingbox") {
+            CandidateVersionPanel()
             Toggle("登录时启动",isOn:Binding(get:{log.atLogin},set:{log.setLogin($0)}))
-            if !log.loginMessage.isEmpty {Text(log.loginMessage).font(.caption).foregroundColor(.orange)}
+                .disabled(!InstallLifecycle.standardInstall)
+            if !log.loginMessage.isEmpty {Text(log.loginMessage).font(.caption).foregroundStyle(.secondary)}
+            Button("在系统设置中核对登录项…") { SMAppService.openSystemSettingsLoginItems() }
+            Text("若旧 Dock 图标仍打开旧版，只需从 Dock 移除旧图标，再从「应用程序」打开并保留新版图标。不会更改系统或其他应用的登录项。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        group("采集保护","hand.raised") {
             Picker("闲置后切段",selection:$log.idleMinutes) {
                 Text("关闭").tag(0)
                 Text("5 分钟").tag(5)
@@ -794,6 +802,14 @@ final class Launcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--vision-ocr" {
             exit(Worker.visionOCR(CommandLine.arguments[2]))
         }
+        if CommandLine.arguments.dropFirst().elementsEqual(["--runtime-path"]) {
+            do {print(try BundledPython.executableURL().path);exit(0)}
+            catch {fputs(error.localizedDescription+"\n",stderr);exit(1)}
+        }
+        if CommandLine.arguments.dropFirst().elementsEqual(["--install-policy-smoke-test"]) {
+            do {try InstallLifecycle.testPolicy(); print("install policy passed"); exit(0)}
+            catch {fputs(error.localizedDescription+"\n",stderr);exit(1)}
+        }
         if CommandLine.arguments.contains("--vault-smoke-test") {
             do {try Worker.vaultSmoke()}
             catch {fputs(error.localizedDescription + "\n",stderr);exit(1)}
@@ -812,6 +828,19 @@ final class Launcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.activate(ignoringOtherApps:true)
+        if Bundle.main.object(forInfoDictionaryKey:"LifeLogBundledPython") as? Bool == true,
+           !InstallLifecycle.standardInstall {
+            let alert=NSAlert()
+            alert.messageText="请从「应用程序」打开 LifeLog"
+            alert.informativeText="请把候选包中的 LifeLog.app 拖进「应用程序」。若已有同名应用，请先退出旧版，再选择「替换」。从下载目录或磁盘映像直接启动不会打开资料库。"
+            alert.addButton(withTitle:"打开应用程序文件夹")
+            alert.addButton(withTitle:"退出")
+            if alert.runModal() == .alertFirstButtonReturn {
+                NSWorkspace.shared.open(InstallLifecycle.preferred.deletingLastPathComponent())
+            }
+            NSApp.terminate(nil)
+            return
+        }
         installMenus()
         guard Worker.askForStore() else {NSApp.terminate(nil);return}
         window = NSWindow(contentRect:NSRect(x:0,y:0,width:1040,height:720),

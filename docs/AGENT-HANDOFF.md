@@ -1,11 +1,12 @@
-# LifeLog Local v0.12.0 · Agent handoff / 开发交接
+# LifeLog Local · Agent handoff / 开发交接
 
 Repository https://github.com/joemaskff-blip/LifeLog-Local
-Commit 83e7055dfc977278b8b7518439fc8720945e8479
+Current handoff: CP35-R2 installation candidate. Start from the actual candidate commit identified in the build verification and CI, not the old 0.12 release.
+[标准安装与回滚验收](dev/CP35-R2-INSTALL-ACCEPTANCE.md).
 
 ## 接棒提示词
 
-请从此提交或附件 LifeLog-0.12.0-Source.zip 接管，先读 Mac/README.md。新版位于 Mac/，根目录 Core、Sources、Tests 保留 0.5 兼容版。在隔离目录构建与测试。原始数据只读保留，不上传真实记录、截图、录音、密钥、签名快捷指令或备份。使用合成数据复现问题。报告区分已验证、待验证和未实现。
+请从候选包校验报告标注的精确提交或同一提交的源码包接管，先读 Mac/README.md。新版位于 Mac/，根目录 Core、Sources、Tests 保留 0.5 兼容版。在隔离目录构建与测试。原始数据只读保留，不上传真实记录、截图、录音、密钥、签名快捷指令或备份。使用合成数据复现问题。报告区分已验证、待验证和未实现。
 
 ## Reproduce
 
@@ -22,7 +23,7 @@ Verify the three assets with shasum -a 256 -c SHA256SUMS. Use an Apple Silicon M
     LifeLog.app/Contents/MacOS/LifeLog --vault-smoke-test
     LifeLog.app/Contents/MacOS/LifeLog --render-samples
 
-The public source passed the Swift smoke checks, 49 Python regression tests and the synthetic local model test on a development Mac. On main, Source checks runs the compatibility build on macOS 15 and the current Mac app on macOS 26. The latter checks the bundle version, Swift smoke tests, disposable encrypted vault and a subset of Python regressions without downloading model weights. Run the full 49 tests locally with both models installed. Fresh-machine model downloads, live Dia permissions, device imports, extended idle runs and long-term power use need independent testing.
+Check the candidate’s exact CI and current test report rather than reusing historical results. On main, Source checks runs the compatibility build on macOS 15 and the current Mac app on macOS 26. The latter checks the bundle version, Swift smoke tests, disposable encrypted vault and a subset of Python regressions without downloading model weights. Run model-dependent tests separately with both models installed. Fresh-machine model downloads, live Dia permissions, device imports, extended idle runs and long-term power use need independent testing.
 
 ## Code map
 

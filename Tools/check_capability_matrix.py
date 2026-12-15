@@ -8,8 +8,8 @@ from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 d=json.loads((root/'docs/dev/CAPABILITY-MATRIX.json').read_text('utf-8'))
 allowed={'implemented','partial','prototype','not_implemented','unverified'}
-if [row['stage'] for row in d['rows']]!=[f'CP{i:02}' for i in range(1,31)]+['CP30-R1']+[f'CP{i:02}' for i in range(31,36)]+['CP35-R1']:
-    raise ValueError('matrix must cover CP01–35 including CP30-R1 in order')
+if [row['stage'] for row in d['rows']]!=[f'CP{i:02}' for i in range(1,31)]+['CP30-R1']+[f'CP{i:02}' for i in range(31,36)]+['CP35-R1','CP35-R2']:
+    raise ValueError('matrix must cover CP01–35 and R1/R2 checkpoints in order')
 for row in d['rows']:
     assert row['status'] in allowed and row['device_verified'] is False
     assert all(row.get(k) for k in ('execution_chain','goal','persistence','input_output','known_defect','device_acceptance','ci','test_status'))
@@ -47,4 +47,4 @@ if a.output:
         output.write('\n')
 elif a.commit or a.run_url:
     parser.error('--output is required with candidate provenance')
-print('PASS · CP01–CP35 + both R1 checkpoints documentary completeness and exact source references')
+print('PASS · CP01–CP35 + R1/R2 checkpoints documentary completeness and exact source references')

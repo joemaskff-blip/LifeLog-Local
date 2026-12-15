@@ -1,6 +1,6 @@
-# LifeLog Local 0.12.0
+# LifeLog Local 0.35.0 · candidate
 
-[简体中文](README.zh-CN.md) · **[Download for Mac](https://github.com/joemaskff-blip/LifeLog-Local/releases/download/v0.12.0/LifeLog-0.12.0-macOS-arm64.zip)** · [Release notes](https://github.com/joemaskff-blip/LifeLog-Local/releases/tag/v0.12.0) · [Agent handoff](docs/AGENT-HANDOFF.md)
+[简体中文](README.zh-CN.md) · [Candidate installation and verification](docs/dev/CP35-R2-INSTALL-ACCEPTANCE.md) · [Agent handoff](docs/AGENT-HANDOFF.md)
 
 LifeLog brings Mac activity, iPhone notes, recordings, screenshots and saved articles into an encrypted timeline on your Mac. Ask a question in Chinese, then open the cited records to check the answer.
 
@@ -29,14 +29,16 @@ Open **记忆与洞察** to see which topics recur and how many days and sources
 
 ## Install
 
-1. Install Apple Command Line Tools with `xcode-select --install` if needed. Back up your existing vault, then quit and lock the previous version.
-2. Unzip the [Mac installer](https://github.com/joemaskff-blip/LifeLog-Local/releases/download/v0.12.0/LifeLog-0.12.0-macOS-arm64.zip) and run `Install.command`. It installs under `~/Applications/LifeLog-0.12.0/`. The app is ad hoc signed and not notarized by Apple. If macOS blocks it, follow the [source build instructions](Mac/README.md).
-3. For semantic search and AI summaries, run `install-bge.command` and `install-qwen.command` from the extracted folder. Skip models already installed. The scripts download weights over the network. Inference runs locally.
+1. Back up your vault and quit and lock the previous app.
+2. Open the candidate DMG, drag LifeLog to Applications, and choose Replace if asked. Use only `/Applications/LifeLog.app` for day-to-day use. For the fallback ZIP, unzip and drag the app to the same place.
+3. Open from Applications and check the build. No terminal or install script is needed; leave matching models in place.
+
+The candidate is ad hoc signed and not notarized. If macOS blocks it, wait for an appropriately signed and notarized build. Do not use the historical 0.12 versioned installer. See [upgrade, rollback and verification](docs/dev/CP35-R2-INSTALL-ACCEPTANCE.md).
 
 **Privacy.** Your chosen iCloud folder may sync files between devices. Pause Dia capture before private browsing. Sensitive-page filters can miss content. Hiding a memory affects future retrieval. Existing conversations and backups keep their earlier contents.
 
 ## For developers and agents
 
-Start with the **[agent handoff](docs/AGENT-HANDOFF.md)** or [download it from the release](https://github.com/joemaskff-blip/LifeLog-Local/releases/download/v0.12.0/AGENT-HANDOFF.md). The current app lives in [Mac/](Mac/). Build with `bash Mac/Start.command --build-only` from the repository root. The [development guide](Mac/README.md) covers the 49 regression tests and synthetic smoke tests.
+Start with the **[agent handoff](docs/AGENT-HANDOFF.md)** or [read the historical 0.12 handoff](https://github.com/joemaskff-blip/LifeLog-Local/releases/download/v0.12.0/AGENT-HANDOFF.md). The current app lives in [Mac/](Mac/). Build with `bash Mac/Start.command --build-only` from the repository root. The [development guide](Mac/README.md) covers the regression and synthetic smoke tests.
 
-[Source ZIP](https://github.com/joemaskff-blip/LifeLog-Local/releases/download/v0.12.0/LifeLog-0.12.0-Source.zip) · [SHA-256 checksums](https://github.com/joemaskff-blip/LifeLog-Local/releases/download/v0.12.0/SHA256SUMS) · [Historical guide and offline demo](docs/history/0.5.en.md) · [MIT license](LICENSE)
+[Historical 0.12 source ZIP](https://github.com/joemaskff-blip/LifeLog-Local/releases/download/v0.12.0/LifeLog-0.12.0-Source.zip) · [Historical 0.12 checksums](https://github.com/joemaskff-blip/LifeLog-Local/releases/download/v0.12.0/SHA256SUMS) · [Historical guide and offline demo](docs/history/0.5.en.md) · [MIT license](LICENSE)

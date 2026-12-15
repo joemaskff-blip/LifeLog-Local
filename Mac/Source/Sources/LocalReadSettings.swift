@@ -191,7 +191,7 @@ struct LocalReadSettings: View {
             throw Failure(message:"此应用包缺少本机授权组件。")
         }
         let p=Process(), stdin=Pipe(), stdout=Pipe()
-        p.executableURL=URL(fileURLWithPath:"/usr/bin/python3")
+        p.executableURL = try BundledPython.executableURL()
         p.arguments=["-IB",script.path,operation.rawValue,"--control",dir,"--vault-root",root,"--live-app-pid",pid]+extra
         p.currentDirectoryURL=URL(fileURLWithPath:"/")
         p.environment=["PATH":"/usr/bin:/bin:/usr/sbin","LANG":"C"]

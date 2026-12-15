@@ -11,8 +11,36 @@ extension Worker {
     static var lockFD: Int32 = -1
     struct Opened: Decodable { let identity: String }
 
+    // Lifetime lock, shared with earlier releases using this vault. Never unlink
+    // or replace it in normal operation: an older copy may still hold its inode.
+    static func claimSession() throws {
+        let fd=Darwin.open(vaultRoot.appendingPathComponent("Session.lock").path,
+                           O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK,0o600)
+        guard fd >= 0 else { throw Failure(message:"无法取得资料库会话锁，请检查目录权限。") }
+        guard flock(fd, LOCK_EX | LOCK_NB)==0 else {
+            _=Darwin.close(fd)
+            throw Failure(message:"已有 LifeLog 占用资料库。请在菜单栏退出并锁定旧版，等待后台任务结束后重试。")
+        }
+        do { _ = try sessionInode(fd) }
+        catch { _=Darwin.close(fd); throw error }
+        lockFD=fd
+    }
+
+    static func sessionInode(_ fd:Int32) throws -> String {
+        var held=stat(), current=stat()
+        guard fd >= 0, fstat(fd,&held)==0,
+              lstat(vaultRoot.appendingPathComponent("Session.lock").path,&current)==0,
+              held.st_dev==current.st_dev, held.st_ino==current.st_ino,
+              (held.st_mode & S_IFMT)==S_IFREG, held.st_nlink==1,
+              held.st_uid==getuid(), (held.st_mode & 0o077)==0 else {
+            throw Failure(message:"资料库会话锁已改变或权限异常。已停止写入，请检查后再打开。")
+        }
+        return String(held.st_ino)
+    }
+
     static func checkStore() throws {
         if testBase != nil {return}
+        _ = try sessionInode(lockFD)
         var container = stat(), store = stat()
         guard let identity = vaultID, !identity.isEmpty,
               lstat(vaultRoot.path,&container)==0, lstat(liveStore.path,&store)==0,
@@ -29,14 +57,19 @@ extension Worker {
     static func askForStore() -> Bool {
         let fm = FileManager.default
         do {
+            _ = try BundledPython.executableURL()
             try fm.createDirectory(at:vaultRoot,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
             guard (try? fm.destinationOfSymbolicLink(atPath:vaultRoot.path)) == nil else {
                 throw Failure(message:"拒绝使用链接目录")
             }
-            lockFD = Darwin.open(vaultRoot.appendingPathComponent("Session.lock").path,O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC,0o600)
-            guard lockFD >= 0, flock(lockFD, LOCK_EX | LOCK_NB)==0 else {
-                throw Failure(message:"请先退出另一个 LifeLog，或检查本机目录权限。")
+            let peer = ["local.personal.LifeLog","org.lifeloglocal.desktop"].contains { identifier in
+                NSRunningApplication.runningApplications(withBundleIdentifier:identifier)
+                    .contains { !$0.isTerminated && $0.processIdentifier != getpid() }
             }
+            guard !peer else {
+                throw Failure(message:"检测到另一个 LifeLog 进程。请先从菜单栏退出并锁定其他版本，等处理结束后再打开 /Applications/LifeLog.app。")
+            }
+            try claimSession()
         } catch {
             let a=NSAlert();a.messageText="无法打开本机资料库";a.informativeText=error.localizedDescription
             a.runModal();return false
@@ -110,18 +143,35 @@ extension Worker {
         let decode=JSONDecoder()
         defer {
             try? closeVault()
+            if lockFD >= 0 { _=Darwin.close(lockFD); lockFD = -1 }
             // Do not recursively delete a live mount if cleanup ever fails.
             if !fm.fileExists(atPath:liveStore.path) && vaultID == nil {
                 try? fm.removeItem(at:vaultRoot.appendingPathComponent("LifeLog.sparsebundle"))
                 try? fm.removeItem(at:vaultRoot.appendingPathComponent("Identity"))
                 _ = rmdir(vaultRoot.appendingPathComponent("Unlocked").path)
+                for name in ["Worker.lock","Session.lock"] {
+                    _ = unlink(vaultRoot.appendingPathComponent(name).path)
+                }
                 _ = rmdir(vaultRoot.path)
             }
             testVaultRoot=nil
         }
+        try claimSession()
         let setup=try call("vault-create",input:key,home:vaultRoot)
         vaultID=try decode.decode(Opened.self,from:setup).identity
         try checkStore()
+        // A draining worker must block detach, even if a UI busy flag is stale.
+        do {
+            let taskFD=Darwin.open(vaultRoot.appendingPathComponent("Worker.lock").path,
+                                   O_RDWR | O_NOFOLLOW | O_CLOEXEC)
+            guard taskFD >= 0 else {throw Failure(message:"后台任务保护锁不存在")}
+            defer { _=Darwin.close(taskFD) }
+            guard flock(taskFD,LOCK_SH | LOCK_NB)==0 else {throw Failure(message:"后台任务保护锁不可用")}
+            var blocked=false
+            do {try closeVault()} catch {blocked=error.localizedDescription.contains("后台任务")}
+            guard blocked && vaultID != nil else {throw Failure(message:"后台写入期间未拒绝锁定")}
+            try checkStore()
+        }
         try stage([Event("note","随记","测试加密库")])
         guard try drain()==1 else {throw Failure(message:"加密卷队列测试失败")}
         let sample=["atlas":"1","mode":"ask","q":"2001年1月1日的语音"]

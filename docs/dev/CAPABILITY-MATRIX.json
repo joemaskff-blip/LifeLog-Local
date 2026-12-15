@@ -754,6 +754,37 @@
       "known_defect": "New model can omit evidence; reliable long-text understanding remains partial; large historical backlog not exhausted.",
       "device_acceptance": "Native signed CI and physical device validation are different. Test three workflows in CP35-R1-ACCEPTANCE.md.",
       "device_verified": false
+    },
+    {
+      "stage": "CP35-R2",
+      "goal": "One canonical daily macOS app, user-controlled installation lifecycle, verified candidate disk image and backup ZIP",
+      "status": "partial",
+      "execution_chain": "Signed candidate app → mounted DMG → Finder/manual replacement → version and login controls → explicit legacy app review",
+      "persistence": "Single recommended bundle path, original vault and models stay outside app, user preference controlled by ServiceManagement",
+      "input_output": "Exact candidate SHA and Build 35004 → DMG, ZIP, SHA-256, installation proof and auditable replacement receipt",
+      "known_defect": "No automatic update or public release, candidate is ad hoc, no login-session or arbitrary old-client compatibility claim",
+      "device_acceptance": "On an authorized device, quit and lock, drag/rewrite the canonical application, reopen and confirm prior records, verify stale Dock/login shortcuts only if previously present.",
+      "ci": "Exact candidate Actions linked by generated receipt. CI treats the replacement as disposable fixture, not a real user session.",
+      "test_status": "Verify mounting, shareable package digest, codesign, safe replacement and existing vault tests in exact CI.",
+      "source": [
+        "Mac/Source/Sources/InstallLifecycle.swift",
+        "Mac/Source/Sources/RuntimeIdentity.swift",
+        "docs/dev/CP35-R2-INSTALL-ACCEPTANCE.md",
+        "Mac/WorkerSource/install_inventory.py",
+        "Mac/Source/Sources/Vault.swift",
+        "Tools/bundle_python.py",
+        "Tools/package_candidate.py"
+      ],
+      "tests": [
+        "Tools/verify_candidate_replacement.py",
+        "Mac/Source/Sources/InstallLifecycle.swift",
+        ".github/workflows/checks.yml",
+        "Mac/test353_install.py",
+        "Mac/test353_upgrade_gate.py",
+        "Tests/test_bundle_python.py",
+        "Tests/test_candidate_package.py"
+      ],
+      "device_verified": false
     }
   ],
   "candidate_evidence": "CI builds bind each row to GITHUB_SHA and Actions URL in CAPABILITY-EVIDENCE.json; confirm all actual job conclusions separately.",

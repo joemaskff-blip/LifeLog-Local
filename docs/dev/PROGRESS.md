@@ -32,3 +32,9 @@ Source checkpoint follows `922a28c` on `development/cp31-35-intelligence-engine`
 
 ## CP35-R1
 Limited follow-up on intelligence branch. See [fix, evidence and remaining matrix](CP35-R1-ACCEPTANCE.md). Stats proof, source JSON and new build intentionally remain separate from general AI claims.
+
+## CP35-R2 · install lifecycle candidate
+
+- 0.35.0 (35004): standard Applications replacement, no versioned user install folders, role-separated source builds, bundled worker runtime, and strict legacy bundle review.
+- Real macOS DMG and fallback ZIP are built from the same signed candidate. Run and artifact receipts are the source of truth for results; user-session activation, Dock and Gatekeeper remain separate device checks.
+- Candidate only: no auto-update, no formal Release, no automatic deletion and no model or user data in the installer. See [install acceptance](CP35-R2-INSTALL-ACCEPTANCE.md).

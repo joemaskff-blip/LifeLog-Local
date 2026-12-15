@@ -112,8 +112,13 @@ enum Worker {
         guard let script = Bundle.main.url(forResource:"lifelog", withExtension:"py") else {
             throw Failure(message:"找不到数据程序，请重新构建。")
         }
-        p.executableURL = URL(fileURLWithPath:"/usr/bin/python3")
+        p.executableURL = try BundledPython.executableURL()
         p.arguments = ["-X","utf8","-I","-B",script.path,command,"--home",(home ?? base).path] + args + sealed
+        if control || testBase == nil {
+            let inode = try sessionInode(lockFD)
+            p.arguments = (p.arguments ?? []) + ["--session-parent",String(ProcessInfo.processInfo.processIdentifier),
+                                                 "--session-inode",inode]
+        }
         if control {p.currentDirectoryURL = URL(fileURLWithPath:"/")}
         p.standardInput = source; p.standardOutput = out; p.standardError = err
         try p.run()
@@ -150,18 +155,39 @@ final class Journal: NSObject, ObservableObject {
     }
     @Published var idle = false
     func loginState() {
-        let state = SMAppService.mainApp.status
-        atLogin = state == .enabled || state == .requiresApproval
-        loginMessage = state == .requiresApproval ? "请在系统设置的登录项中允许 LifeLog。" : ""
+        guard InstallLifecycle.standardInstall else {
+            atLogin = false
+            loginMessage = "只有 /Applications/LifeLog.app 可以更改本应用的登录启动设置。"
+            return
+        }
+        switch SMAppService.mainApp.status {
+        case .enabled:
+            atLogin = true
+            loginMessage = "系统已允许在登录时启动。"
+        case .requiresApproval:
+            atLogin = true
+            loginMessage = "已登记，须在系统设置的登录项中允许 LifeLog 才会启动。"
+        case .notRegistered:
+            atLogin = false
+            loginMessage = ""
+        case .notFound:
+            atLogin = false
+            loginMessage = "系统未找到此登录服务。请确认从「应用程序」打开 LifeLog。"
+        @unknown default:
+            atLogin = false
+            loginMessage = "系统返回未知状态，请在登录项设置中核对。"
+        }
     }
     func setLogin(_ enable: Bool) {
+        guard InstallLifecycle.standardInstall else { loginState(); return }
+        let state = SMAppService.mainApp.status
         do {
-            if enable {try SMAppService.mainApp.register()}
-            else {try SMAppService.mainApp.unregister()}
+            if enable && state == .notRegistered {try SMAppService.mainApp.register()}
+            if !enable && (state == .enabled || state == .requiresApproval) {try SMAppService.mainApp.unregister()}
             loginState()
         } catch {
             loginState()
-            loginMessage = "登录项设置失败，请检查应用位置及系统设置。"+error.localizedDescription
+            loginMessage = "系统未完成此更改。请在登录项设置中核对 LifeLog。"
         }
     }
     @Published var report: Report?
@@ -228,7 +254,7 @@ final class Journal: NSObject, ObservableObject {
             DispatchQueue.main.async {
                 self.busy=false
                 if passed {self.status="自检通过 · 合成收件、识别、备份与恢复正常"}
-                else {self.warning="隔离自检失败，请检查 Apple 命令行工具及可用空间。"}
+                else {self.warning="隔离自检失败，请核对应用包完整性和可用空间。"}
             }
         }
     }
