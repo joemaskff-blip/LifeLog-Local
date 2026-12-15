@@ -13,3 +13,7 @@ Requirement order follows the long-cycle charter. Planning numbers do not change
 | 1.0 external AI | structured local archive, read-only export | User-scoped access, revocation, redaction and audit tested with mocks; not a dependency of local operation and no user-data upload |
 ## CP16–CP20 disposition
 Portable product flows and model quality are versioned with the candidate. Native Mac runner/isolated user-device acceptance, eligible ChatGPT private tunnel, iPhone private remote flow, vault-bound Notion dispatch, passive MT5 demo and authenticated time proofs remain separate gates; no formal merge or release. Add a real-world-inspired, independently curated benchmark before treating retrieval scores as production quality.
+
+## CP25 research candidate
+
+Next: verify native real library acceptance, time-zone travel and category corrections UX, data export/permission management, independent natural-language benchmarks and explicit MT5/Notion/iPhone acceptance gates. No automatic deletion or intervention.

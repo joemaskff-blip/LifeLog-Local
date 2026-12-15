@@ -27,3 +27,7 @@ Intake: [CP02 commit](https://github.com/joemaskff-blip/LifeLog-Local/commit/f00
 References for fixture integration: [MCP 2025-11-25 stdio transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports), [tool interface](https://modelcontextprotocol.io/specification/2025-11-25/server/tools), [candidate artifact action v4.6.2](https://github.com/actions/upload-artifact/releases/tag/v4.6.2).
 ## CP20 independent review boundary
 Integrated reviews independently examined the CP18 gate/Notion queue and CP19 provenance; fixed post-audit grant/visibility races, misleading EMA provenance wording, reversal reporting, and late spool detection. Portable code is ready for continued audit, not a green light to ship. See [CP20 matrix](CP20-PRODUCT-ACCEPTANCE.md), [real-device checks](REAL-DEVICE-ACCEPTANCE.md) and [remaining issues](KNOWN-ISSUES.md). Require native runner evidence and a fresh comprehensive reviewer before main merge.
+
+## CP25 research candidate
+
+Release is paused. Verify that the screenshot artifact and signed Mac archive were built on the exact commit. Independent cloud review and tests do not replace a separate, comprehensive CP01–CP25 security/native review.

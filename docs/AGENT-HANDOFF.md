@@ -44,3 +44,6 @@ The same CP10 basis is 146ead7, with published cloud candidate artifact [1685445
 
 ### CP20 integrated source candidate
 Start with [CP20 product acceptance](dev/CP20-PRODUCT-ACCEPTANCE.md) and [RESUME](../RESUME.md). Fetch the exact head from `development/cp16-20-product-candidate` and associate the matching Actions run, not the older CP10 artifact or the failed CP15 current-Mac job. Full protection lifecycle, live private accounts, iPhone, MetaEditor, native GUI/resource behavior still need independent acceptance. Retain all original evidence and keep external access/auto-delete off.
+
+## CP25 handoff
+Use `development/cp21-25-research-engine` exact GitHub HEAD (baseline db4994c); verify that the matching Actions run and each artifact belong to that SHA. Full portable sources, a binary-safe patch and reproducible evidence are in the candidate source ZIP. Start at `docs/dev/CP25-PRODUCT-ACCEPTANCE.md`, `Tools/check_local_acceptance.sh`, and the CP21–25 validation documents. Native CI renders synthetic screenshot files; it is not user-device acceptance. No formal release, main merge, real-account access, automatic deletion or automatic intervention.

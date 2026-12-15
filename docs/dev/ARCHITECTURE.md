@@ -6,3 +6,7 @@
 - Existing vault migration is additive. New derived caches are rebuildable; tests never load the user's vault. Build jobs are source/read-only and use fixtures.
 ## CP20 integration
 The durable archive remains the local source of truth; retrieval and Qwen work from indexed evidence, and external views are projections of the validated day archive bounded by explicit user consent. The settings panel invokes local signed-bundle helpers, not a public daemon. MT5 transports untrusted append-only packets to an explicit mailbox; the synchronized worker validates timing and source, writes the ledger only inside the active encrypted vault, and frames trade context from records observed before the proxy cutoff.
+
+## CP25 research candidate
+
+The source of truth remains SQLite items/verified archived objects and current review state. CP21 looks up authoritative observed intervals plus per-day fingerprints, CP22/23 project the same metrics, CP24 releases separately approved aggregate files, and CP25 holds prospective plans and queries the same day series. Derived caches and reports are stored in the same encrypted vault, not parallel databases.

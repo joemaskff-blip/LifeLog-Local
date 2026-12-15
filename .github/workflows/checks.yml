@@ -51,8 +51,16 @@ jobs:
         run: LifeLog.app/Contents/MacOS/LifeLog --vault-smoke-test
       - name: Run portable integration tests without downloading model weights
         run: bash ../Tools/check_local_acceptance.sh
+      - name: Render synthetic research dashboard in the native app
+        if: github.ref == 'refs/heads/development/cp21-25-research-engine'
+        run: |
+          set -euo pipefail
+          imageDir="$RUNNER_TEMP/lifelog-candidate/Dashboard"
+          LifeLog.app/Contents/MacOS/LifeLog --render-research-dashboard "$imageDir"
+          /usr/bin/sips -g pixelWidth -g pixelHeight "$imageDir"/*.png
+          (cd "$imageDir" && shasum -a 256 *.png > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
       - name: Package the tested candidate, not a release
-        if: github.ref == 'refs/heads/development/1.0-rc-candidate' || github.ref == 'refs/heads/development/cp15-core-integration' || github.ref == 'refs/heads/development/cp16-20-product-candidate'
+        if: github.ref == 'refs/heads/development/1.0-rc-candidate' || github.ref == 'refs/heads/development/cp15-core-integration' || github.ref == 'refs/heads/development/cp16-20-product-candidate' || github.ref == 'refs/heads/development/cp21-25-research-engine'
         run: |
           set -euo pipefail
           candidate="$RUNNER_TEMP/lifelog-candidate"
@@ -66,7 +74,7 @@ jobs:
             printf 'commit=%s\n' "$GITHUB_SHA" > BUILD-INFO.txt
           )
       - name: Retain candidate artifact for review
-        if: github.ref == 'refs/heads/development/1.0-rc-candidate' || github.ref == 'refs/heads/development/cp15-core-integration' || github.ref == 'refs/heads/development/cp16-20-product-candidate'
+        if: github.ref == 'refs/heads/development/1.0-rc-candidate' || github.ref == 'refs/heads/development/cp15-core-integration' || github.ref == 'refs/heads/development/cp16-20-product-candidate' || github.ref == 'refs/heads/development/cp21-25-research-engine'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: LifeLog-macOS-arm64-candidate

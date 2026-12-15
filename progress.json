@@ -33,5 +33,12 @@
       "qwen_scope": "small CPU diagnostics, primarily refusals and citations"
     },
     "ci": "required_on_exact_remote_head"
+  },
+  "research_candidate": {
+    "base": "db4994ccc5bb071451212198113a6e9c5e9be0c2",
+    "branch": "development/cp21-25-research-engine",
+    "matrix": "docs/dev/CP25-PRODUCT-ACCEPTANCE.md",
+    "formal_release": false,
+    "user_device_verified": false
   }
 }

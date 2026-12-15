@@ -9,3 +9,6 @@
 - Base: CP15 `03dc143e99de011bbe885dee5912a32c252fe4b0`; use newest verified `development/cp16-20-product-candidate`.
 - Portable acceptance: [CP20 product matrix](docs/dev/CP20-PRODUCT-ACCEPTANCE.md), [test report](docs/dev/TEST-REPORT.md), [external operator controls](docs/validation/0.22-typed-local-views.md), [MT5 deployment and limits](docs/validation/0.16-mt5-passive.md).
 - Restore from archive Source or apply the included binary-safe text patch at the documented base; verify manifests first. Preserve the frozen benchmarks and independent split. Exact Actions run/head and actual user-device acceptance must be verified separately. No main merge, formal release, private connection or automatic deletion authorized.
+
+## CP25 handoff
+Use `development/cp21-25-research-engine` exact GitHub HEAD (baseline db4994c); verify that the matching Actions run and each artifact belong to that SHA. Full portable sources, a binary-safe patch and reproducible evidence are in the candidate source ZIP. Start at `docs/dev/CP25-PRODUCT-ACCEPTANCE.md`, `Tools/check_local_acceptance.sh`, and the CP21–25 validation documents. Native CI renders synthetic screenshot files; it is not user-device acceptance. No formal release, main merge, real-account access, automatic deletion or automatic intervention.

@@ -28,3 +28,7 @@ Cloud Linux reproduction: run `Tools/check_local_acceptance.sh test200_local_rea
 
 ## Integrated CP20 Linux acceptance
 Run the exact candidate using `Tools/check_local_acceptance.sh` and `Tests` (root compatibility). Worker expected 172 tests, two environment skips (optional native model test and macOS system alias), compatibility 116 tests with two Apple-only skips; exact executed logs are bundled. Additional isolated checks: 1,000 inbox files / 500 sessions / no duplicates, mixed-day restore with 53 receipts, and Node preview on 18 fixtures, all passed. Separate targeted MT5 protocol/time/replay regressions: 28/28. Synthetic media soak: 2,048 one-pixel items, 128 warm cycles, 2.69 ms p50 / 3.11 ms p95, ~49.3 MiB process peak RSS, 27.6 MiB steady sampled RSS; no duplicate records, extra recognition calls or database growth in the stable cycles. The mock recognition worker is not a production Mac OCR, power, or long-term measurement.
+
+## CP25 research candidate
+
+See [CP25 product acceptance and performance](CP25-PRODUCT-ACCEPTANCE.md), [statistics validation](../validation/0.23-statistics-periodic.md), [external package](../validation/0.24-external-analysis-package.md), [research](../validation/0.25-behavior-research.md). Exact portable logs are in the candidate evidence ZIP. Cloud metadata performance is not Mac/native or media performance.

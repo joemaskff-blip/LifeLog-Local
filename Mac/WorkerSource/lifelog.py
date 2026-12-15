@@ -738,7 +738,9 @@ def sessions(con,day):
     active={}; windows=[]; issues=[]
     def bad(r,why):
         if a<=r['at']<b: issues.append(dict(at=r['at'],app=r['app'],device=r['device'],why=why))
-    rows=con.execute("""SELECT id,at,device,app,kind,flags FROM items WHERE at>=? AND at<?
+    # Always cap this scan by the time index. The kind/digest replay index
+    # can be cheaper across the whole vault but has no chronological prefix.
+    rows=con.execute("""SELECT id,at,device,app,kind,flags FROM items INDEXED BY events_time WHERE at>=? AND at<?
         AND kind IN ('open','close','gap') ORDER BY at,CASE kind WHEN 'close' THEN 0 WHEN 'gap' THEN 1 ELSE 2 END,id""",(a-MAX_INTERVAL,b+MAX_INTERVAL))
     # Two Shortcuts automations may finish a few milliseconds out of order.
     # Keep the outgoing app for a short grace period. Never invent a close.
@@ -1198,6 +1200,89 @@ def sealed(con,home,secret):
     complete(folder)
     return dict(output=str(folder),items=snap['items'],objects=snap['objects'])
 
+def research_worker(name):
+    # Fixed internal names only; a request never supplies an import or file path.
+    if name not in ('statistics','research','memory'):raise ValueError("未知统计模块")
+    spec=importlib.util.spec_from_file_location('_ll_research_'+name,Path(__file__).with_name(name+'.py'))
+    module=importlib.util.module_from_spec(spec)
+    sys.modules[spec.name]=module
+    spec.loader.exec_module(module)
+    return module
+
+
+def research_request(home,args):
+    raw=sys.stdin.buffer.read(16385)
+    if not 0<len(raw)<=16384:raise ValueError("本机研究请求长度异常")
+    def pairs(rows):
+        out={}
+        for k,v in rows:
+            if k in out:raise ValueError("请求字段重复")
+            out[k]=v
+        return out
+    def reject(_):
+        raise ValueError("请求数值异常")
+    try: payload=json.loads(raw,object_pairs_hook=pairs,parse_constant=reject)
+    except RecursionError as e: raise ValueError("请求层级异常") from e
+    if not isinstance(payload,dict):raise ValueError("本机研究请求格式异常")
+    mode=payload.get('mode')
+    if not isinstance(mode,str):raise ValueError("本机研究模式异常")
+    target=home/'LifeLog.sqlite3'
+    if os.path.lexists(home/'INCOMPLETE') or target.is_symlink() or not target.is_file():
+        raise ValueError("资料库未就绪，无法读取活动统计")
+    api=sys.modules[__name__]
+    write=mode in ('refresh','publish') if args.cmd=='statistics' else mode=='commit'
+    if write and not args.vault_id:
+        raise ValueError("保存研究或派生缓存需要已解锁的加密资料库")
+    manager=database(home) if write else contextlib.closing(sqlite3.connect(target.as_uri()+"?mode=ro",uri=True,timeout=2))
+    with manager as con:
+        con.row_factory=sqlite3.Row
+        con.execute("PRAGMA trusted_schema=OFF")
+        con.execute("PRAGMA temp_store=MEMORY")
+        if not write:
+            con.execute("PRAGMA query_only=ON")
+            con.execute("BEGIN")
+        if con.execute("PRAGMA user_version").fetchone()[0]!=3:
+            raise ValueError("当前资料库版本不支持研究")
+        if args.cmd=='research-study':
+            return research_worker('research').run(con,home,args,payload,api)
+        module=research_worker('statistics')
+        if mode=='source':
+            ident=payload.get('ref')
+            if set(payload)!={'mode','ref'} or not isinstance(ident,str) or len(ident)>100:
+                raise ValueError("证据编号无效")
+            row=con.execute("SELECT coalesce(flags,'') FROM items WHERE id=?",(ident,)).fetchone()
+            reviewed=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ll_review'").fetchone()
+            if not row or not module.eligible_flags(row[0]) or reviewed and con.execute(
+                    "SELECT 1 FROM ll_review WHERE id=? AND state IN ('隐藏','排除')",(ident,)).fetchone():
+                raise ValueError("证据未公开给本机研究页")
+            args.item=ident
+            evidence=research_worker('memory').run(con,home,api,args,{})
+            evidence.update(nearby=[],copies=[],url=None)
+            return evidence
+        if mode!='publish':
+            return module.run(con,home,api,payload)
+        # Last known local copies only; on-screen reports revalidate source so a
+        # saved historical copy cannot override current corrections/exclusions.
+        if payload.get('period') not in ('day','week','month','quarter','year') or not isinstance(payload.get('anchor'),str):
+            raise ValueError("周期报告发布请求异常")
+        result=module.run(con,home,api,dict(payload,mode='report'))
+        result_range=result["range"]
+        # Only keep the latest scheduled copy per stock period. Keep source,
+        # human-readable text and structured facts in the same encrypted DB.
+        result['quality']={k:v for k,v in result['quality'].items() if k not in ('cache_hits','rows_examined')}
+        encoded=json.dumps(result,sort_keys=True,ensure_ascii=False,separators=(',',':'))
+        if len(encoded.encode())>2_097_152:raise ValueError("周期报告超出自动整理上限")
+        sha=hashlib.sha256(encoded.encode()).hexdigest()
+        con.execute("""CREATE TABLE IF NOT EXISTS ll_period_reports_v1(
+            period TEXT PRIMARY KEY, first TEXT NOT NULL, last TEXT NOT NULL,
+            sha TEXT NOT NULL, payload TEXT NOT NULL)""")
+        current=con.execute("SELECT sha FROM ll_period_reports_v1 WHERE period=?",(payload['period'],)).fetchone()
+        if not current or current[0]!=sha:
+            con.execute("INSERT OR REPLACE INTO ll_period_reports_v1 VALUES(?,?,?,?,?)",
+                        (payload['period'],result_range['from'],result_range['through'],sha,encoded))
+        return dict(rebuilt=not current or current[0]!=sha,sha256=sha,period=payload['period'])
+
+
 def run(args):
     if args.cmd in ("vault-open","vault-create","vault-lock"):
         root=Path(args.home).absolute()
@@ -1231,6 +1316,8 @@ def run(args):
         spec.loader.exec_module(module)
         pair=module.read_pair(home/"Daily",args.day)
         return dict(text=pair[0].decode('utf-8') if pair else '',available=pair is not None)
+    if args.cmd in ("statistics","research-study"):
+        return research_request(home,args)
     request=None
     if args.cmd=="memory":
         request={} if args.auto or args.item else json.load(sys.stdin)
@@ -1334,7 +1421,7 @@ def run(args):
 def main():
     os.umask(0o077)
     p=argparse.ArgumentParser()
-    p.add_argument("cmd",choices=["memory","center","analyze","archive-read","hold-batches","retry-held","vault-open","vault-create","vault-lock","seal","unseal","decide","drain","scan","list","daily","log","backup","ocr-control","ocr-run","trade-intake","mt5-import","mt5-day","audit","receipts","restore"])
+    p.add_argument("cmd",choices=["memory","center","analyze","archive-read","hold-batches","retry-held","vault-open","vault-create","vault-lock","seal","unseal","decide","drain","scan","list","daily","log","backup","statistics","research-study","ocr-control","ocr-run","trade-intake","mt5-import","mt5-day","audit","receipts","restore"])
     p.add_argument("--home",required=True)
     p.add_argument("--vault-id")
     p.add_argument("--item")

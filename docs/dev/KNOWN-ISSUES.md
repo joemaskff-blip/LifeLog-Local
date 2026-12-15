@@ -13,3 +13,7 @@
 - CP18 typed excerpts require operator preparation at a terminal; UI only grants counts, inspects local status/audit and revokes. No workspace connection or private iPhone remote query has been deployed. Notion has a metadata-only queue, no background vault-bound dispatcher or automatic remote retraction.
 - CP19 source has not been compiled in MetaEditor. A trusted and encrypted transport setup remains manual; Windows/Mac spool packets are plaintext within the operator's protected local folder. Account-clock coverage is manually attested. Native protective-event completeness, partial-exit narrative, realized R/P&L, full position lifecycle and complete long-run rule statistics remain unvalidated/incomplete. Do not use the prototype to judge real trading decisions.
 - Coverage, build, notarization, and hardware acceptance are different. Never substitute a previous commit's green check or ZIP.
+
+## CP25 research candidate
+
+CP25 does not deploy native Data/Notion or new iPhone access, infer causal effects/full time coverage, or provide complete MT5 lifecycle. CP21 uses fixed UTC+08:00 civil days. CP23 only supplies a subset of planned charts. CP25 studies do not verify intervention adherence, summarize personhood or override past utterances. CP20 model scores remain a distinct synthetic baseline.

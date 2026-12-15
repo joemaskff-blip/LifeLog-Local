@@ -60,8 +60,10 @@ private struct ToolIcon: View {
 
 enum SectionID:String,CaseIterable {
     case timeline="时间线", search="搜索记录", memory="语义搜索", knowledge="记忆与洞察", assistant="AI 对话", inbox="收件箱", diary="每日档案", center="处理中心", vault="资料库", settings="采集设置"
+    case research="活动与研究"
     var icon:String {
         switch self {
+        case .research:return "chart.bar.xaxis"
         case .timeline:return "clock"
         case .search:return "magnifyingglass"
         case .assistant:return "bubble.left.and.text.bubble.right"
@@ -393,6 +395,7 @@ struct Dashboard: View {
                     let pending=log.report?.reviewCount ?? 0
                     nav(.inbox,pending>0 ? String(pending) : "")
                     nav(.diary)
+                    nav(.research)
                     nav(.center)
                     nav(.vault)
                     if let r=log.report {
@@ -686,6 +689,7 @@ struct Dashboard: View {
                 case .knowledge:Knowledge(log:log)
                 case .inbox:inboxPage
                 case .diary:ProcessingCenter(diary:true,log:log)
+                case .research:ResearchDashboard()
                 case .center:ProcessingCenter(diary:false,log:log)
                 case .vault:vaultPage
                 case .settings:settingsPage
@@ -755,6 +759,10 @@ final class Launcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var item: NSStatusItem!
     let log = Journal()
     @MainActor static func main() {
+        if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--render-research-dashboard" {
+            do {try Worker.researchSamples(at:CommandLine.arguments[2]);exit(0)}
+            catch {fputs(error.localizedDescription+"\n",stderr);exit(1)}
+        }
         if CommandLine.arguments.contains("--render-samples"){do{try Worker.samples();exit(0)}catch{print(error);exit(1)}}
         if CommandLine.arguments.dropFirst().first=="--similar" {do {try Similar.run();exit(0)} catch {exit(2)}}
         if CommandLine.arguments.count==3,["--extract-voice","--extract-image"].contains(CommandLine.arguments[1]){

@@ -21,3 +21,7 @@ Do not contact a user machine or live vault for this development branch. In a la
 3. Notion isolated destination: verify tenant page permissions, no overwrite, idempotency, timeout recovery, revoke and human-managed withdrawal. Do not schedule unattended dispatch.
 4. MetaEditor on isolated demo: actual compile, two symbols, restart/disconnect, time zone transitions, SL/TP edits and partially closed/reversing positions. No live account and never place an order on the user's behalf. Test subsequent arrival and ensure review never borrows later market data; check protected transport and vault storage. Record what is unknown.
 5. After native permission approval and in synthetic-only environment, test device import, OCR/voice, long idle/RSS and real encrypted backup → new location → verify SHA → rebuild index.
+
+## CP25 research candidate
+
+CP25 (temporary test vault): confirm dashboard load, date/month/week drill-down, scope filters, unknown/zero, view original after hide, keyboard/light-dark access, idle schedule, cache invalidation and safe Markdown/JSON save; validate locks/revoke and no external transfer. Measure Apple Silicon 16 GB with realistic media, app and model concurrency.

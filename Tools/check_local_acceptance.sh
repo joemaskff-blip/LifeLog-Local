@@ -16,7 +16,7 @@ cp "$root"/Mac/WorkerSource/*.py "$root"/Mac/WorkerSource/timeline.html "$resour
 cp "$root"/Mac/Assets/Check.png "$resource/Check.png"
 cp "$root"/Mac/Assets/Check.png "$stage/Mac/Assets/"
 cp "$root"/Mac/test*.py "$stage/Mac/"
-for support in external_read.py verify_synthetic_restore.py local_vault_read.py local_typed_views.py cp13_tunnel_bridge.py notion_projection_sync.py; do
+for support in external_read.py external_analysis_package.py verify_synthetic_restore.py local_vault_read.py local_typed_views.py cp13_tunnel_bridge.py notion_projection_sync.py; do
   if [ -f "$root/Tools/$support" ]; then cp "$root/Tools/$support" "$stage/Tools/"; fi
 done
 ln -s "$resource" "$stage/Mac/WorkerSource"
@@ -32,7 +32,7 @@ if [ "$#" -eq 0 ]; then
     test120.ChatTest.test_history test120.ChatTest.test_intents test120.ChatTest.test_malformed \
     test120.ChatTest.test_chinese_project test120.ChatTest.test_clipped \
     test120.ChatTest.test_no_ocr test120.ChatTest.test_reference_followup
-  for test in test013*.py test140*.py test141*.py test150*.py test160*.py test170*.py test180*.py test19*.py test20*.py test21*.py test22*.py; do
+  for test in test013*.py test140*.py test141*.py test150*.py test160*.py test170*.py test180*.py test19*.py test20*.py test21*.py test22*.py test23*.py test24*.py test25*.py; do
     if [ -f "$test" ]; then set -- "$@" "${test%.py}"; fi
   done
 fi
