@@ -29,8 +29,24 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - run: zsh Start.command --build-only
-      - run: build/LifeLog.app/Contents/MacOS/LifeLog --vault-smoke-test
+      - name: Verify the legacy compatibility build and synthetic vault
+        run: |
+          set -euo pipefail
+          {
+            echo "Legacy compatibility SHA: $GITHUB_SHA"
+            sw_vers
+            uname -m
+            zsh Start.command --build-only
+            build/LifeLog.app/Contents/MacOS/LifeLog --vault-smoke-test
+          } 2>&1 | tee "$RUNNER_TEMP/lifelog-legacy-compat.log"
+      - name: Retain the CP40-R1 legacy test log
+        if: always() && github.ref == 'refs/heads/development/cp40-r1-quality-candidate'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: LifeLog-CP40-R1-macos15-legacy-log
+          path: ${{ runner.temp }}/lifelog-legacy-compat.log
+          retention-days: 7
+          if-no-files-found: ignore
   mac-current:
     name: LifeLog current (Apple Silicon)
     runs-on: macos-26
@@ -115,6 +131,14 @@ jobs:
             echo "SQLite connection lifetime regression detected" >&2
             exit 1
           fi
+      - name: Retain the CP40-R1 native portable test log
+        if: always() && github.ref == 'refs/heads/development/cp40-r1-quality-candidate'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: LifeLog-CP40-R1-macos26-worker-log
+          path: ${{ runner.temp }}/lifelog-python-acceptance.log
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Retain candidate artifact for review
         if: github.ref == 'refs/heads/development/1.0-rc-candidate' || github.ref == 'refs/heads/development/cp15-core-integration' || github.ref == 'refs/heads/development/cp16-20-product-candidate' || github.ref == 'refs/heads/development/cp21-25-research-engine' || github.ref == 'refs/heads/development/cp26-30-final-candidate' || github.ref == 'refs/heads/development/cp31-35-intelligence-engine' || github.ref == 'refs/heads/development/cp35-r1-candidate' || github.ref == 'refs/heads/development/cp35-r2-install-candidate' || github.ref == 'refs/heads/development/cp36-40-local-intelligence' || github.ref == 'refs/heads/development/cp40-r1-quality-candidate'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
