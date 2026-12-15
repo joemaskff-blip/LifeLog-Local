@@ -11,3 +11,9 @@ Reverified baseline: [146ead7](https://github.com/joemaskff-blip/LifeLog-Local/c
 | CP15 integration | Source checkpoint, full portable suite, independent authorization/replay/security review, Mac CI artifact recipe extended to CP15 branch. | This branch's exact hosted Mac outcomes and candidate ZIP must be read from GitHub after its commit. Still not installed, notarized, merged or released. |
 
 For reproducible results and source hashes see [TEST-REPORT](TEST-REPORT.md) and the test evidence next to this source checkpoint. For design decisions, limits, and next gates see [SECURITY](CP15-SECURITY.md), [integration](../validation/0.21-external-adapters.md), and [handoff](../AGENT-HANDOFF.md).
+
+## CP16 · macOS temporary-path compatibility
+
+Baseline: `development/cp15-core-integration@03dc143e99de011bbe885dee5912a32c252fe4b0`. On that commit, [Actions 49491986753](https://github.com/joemaskff-blip/LifeLog-Local/actions/runs/49491986753) passed Linux and the macOS 15 compatibility job; latest Apple Silicon build, signature and disposable encrypted-vault checks passed, but seven test cases shared one temporary-path failure. This prevented candidate packaging.
+
+CP16 stages the disposable lab under its physical path. The live path gate permits only the standard Darwin `/tmp` and `/var` aliases, and only when the resolved and expected physical paths match exactly. Nested and caller-created aliases still fail closed. Vault root identity is rechecked; replacing a vault or control directory using the same name denies reads. A separate flaky path-report test now pins external free-disk telemetry, retaining full output and database equality assertions. Candidate packaging is configured for `development/cp16-20-product-candidate` after tests.

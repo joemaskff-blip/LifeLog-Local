@@ -27,7 +27,7 @@ class LocalReadTest(unittest.TestCase):
     add=base.ArchiveTest.add
 
     def fixture(self):
-        lab=self.home.parent
+        lab=self.home.parent.resolve(strict=True)
         self.vault=lab/'TestVault';self.vault.mkdir(mode=0o700)
         mount=self.vault/'Unlocked';mount.mkdir(mode=0o700)
         self.store=mount/'Records';self.store.mkdir(mode=0o700)
@@ -135,6 +135,38 @@ class LocalReadTest(unittest.TestCase):
         self.assertEqual(json.loads(query.stdout)['records'],[dict(kind='note',count=1)])
         self.assertNotIn(TOKEN,grant.stdout+query.stdout)
         self.assertEqual(call('revoke').returncode,0)
+
+    def test_root_alias_policy(self):
+        self.fixture()
+        alias=self.vault.parent/'Alternate'
+        alias.symlink_to(self.vault,target_is_directory=True)
+        self.assertEqual(mod.fixed_dir(self.vault),self.vault)
+        with self.assertRaises(mod.GateDenied):mod.VaultGuard(alias,'synthetic')
+        cabinet=self.vault/'Unlocked'
+        cabinet.rename(self.vault/'Other')
+        cabinet.symlink_to(self.vault/'Other',target_is_directory=True)
+        with self.assertRaises(mod.GateDenied):self.gate.guard.check()
+
+    @unittest.skipUnless(sys.platform=='darwin','requires a macOS system path alias')
+    def test_native_tmp_alias_is_narrow(self):
+        import tempfile
+        with tempfile.TemporaryDirectory(dir='/tmp') as temp:
+            canonical=Path(temp).resolve(strict=True)
+            self.assertEqual(mod.fixed_dir(temp),canonical)
+            child=canonical/'Another'; child.mkdir(mode=0o700)
+            alias=canonical/'Link'; alias.symlink_to(child,target_is_directory=True)
+            with self.assertRaises(mod.GateDenied):mod.fixed_dir(Path(temp)/'Link')
+
+    def test_replaced_vault_or_control_directory_fails_closed(self):
+        self.fixture();self.grant()
+        prior=self.control.with_name('PriorControl')
+        self.control.rename(prior);self.control.mkdir(mode=0o700)
+        with self.assertRaises(mod.GateDenied):self.gate.check_control()
+        self.control.rmdir();prior.rename(self.control)
+        prior=self.vault.with_name('PriorVault')
+        self.vault.rename(prior);self.vault.mkdir(mode=0o700)
+        for child in prior.iterdir():child.rename(self.vault/child.name)
+        with self.assertRaises(mod.GateDenied):self.gate.guard.check()
 
     def test_live_requires_macos_and_active_real_mount(self):
         self.fixture()

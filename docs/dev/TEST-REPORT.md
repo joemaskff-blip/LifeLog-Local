@@ -19,3 +19,7 @@
 The production-like warm-index rerun used six queries with real CPU model launches: median **293 ms**, p95 **328 ms**, not Mac/native timing and not a throughput guarantee. One case in that small latency sample was an unresolved negative. The guard did not reduce recall on this corpus; larger independent/real conditions are deferred. Qwen was not loaded or run. Statement extraction is tested with model stubs and now retains a full contiguous source sentence around a purported quote instead of clipping a negation.
 
 See archive logs and held-out metrics for details and replay commands. Do not say this candidate passed the previous exact commit's CI or a real user-device test.
+
+## CP16 portability and security regression
+
+Cloud Linux reproduction: run `Tools/check_local_acceptance.sh test200_local_read test192_tunnel` with a disposable symlink as `TMPDIR`. Baseline: 7 errors in 13 cases, all at the strict path gate. After: 15 pass and one Darwin-only case skips among 16 cases. This reproduces alias path semantics, not macOS kernel behavior. The Darwin-only regression runs with the actual system `/tmp` alias in macOS CI. Additional tests deny caller-controlled root and mounted-store aliases, directory replacement, expired/revoked credentials and out-of-scope queries. No live data or external accounts used. Verify Actions on the exact candidate head before reporting a native pass or packaged artifact.

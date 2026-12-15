@@ -5,6 +5,9 @@ umask 077
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 stage="$(mktemp -d "${TMPDIR:-/tmp}/lifelog-acceptance.XXXXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT
+# mktemp can return /var or /tmp on macOS. Use the physical name of
+# this directory we just created before passing paths to the strict gate.
+stage="$(cd "$stage" && pwd -P)"
 resource="$stage/Mac/LifeLog.app/Contents/Resources"
 mkdir -p "$resource" "$stage/home" "$stage/tmp" "$stage/Mac/Source/Sources" "$stage/examples" "$stage/Mac/Assets" "$stage/Tools"
 cp "$root/examples/Phone-synthetic-tone.m4a" "$stage/examples/"

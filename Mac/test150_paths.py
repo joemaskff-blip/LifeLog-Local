@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import uuid
 
 W=Path(__file__).resolve().parent/'WorkerSource'
@@ -63,8 +64,13 @@ class PathEvidence(unittest.TestCase):
         self.c.execute('PRAGMA query_only=ON')
         try:
             args=argparse.Namespace(day=DAY,reserve_mib=0,auto=False)
-            output=atlas.run(self.c,self.home,api,args,dict(mode='paths',key=DAY))
-            self.assertEqual(output,atlas.run(self.c,self.home,api,args,dict(mode='paths',key=DAY)))
+            # Disk-space telemetry is intentionally live and can change while
+            # another CI test/process runs. Pin just this external input;
+            # compare the complete report and the untouched database.
+            with patch.object(api,'available',return_value=4096<<20):
+                output=atlas.run(self.c,self.home,api,args,dict(mode='paths',key=DAY))
+                self.assertEqual(output,atlas.run(self.c,self.home,api,args,dict(mode='paths',key=DAY)))
+            self.assertEqual(output['free'],4096)
             self.assertEqual(before,list(self.c.iterdump()))
             self.assertIsNone(self.c.execute("select 1 from sqlite_master where name='ll_cards'").fetchone())
         finally:

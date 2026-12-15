@@ -70,9 +70,20 @@ def kinds(value):
     return set(value)
 
 
-def fixed_dir(path):
+def canonical_dir_path(path):
     p=Path(path).absolute()
-    require(p.resolve(strict=True)==p)
+    # macOS exposes only these two system-owned aliases here. Match the
+    # actual resolution against the literal /private equivalent; never
+    # accept a link within the selected vault/control path.
+    expected=(Path('/private').joinpath(*p.parts[1:])
+              if sys.platform=='darwin' and len(p.parts)>2
+              and p.parts[1] in ('var','tmp') else p)
+    require(p.resolve(strict=True)==expected and expected.resolve(strict=True)==expected)
+    return expected
+
+
+def fixed_dir(path):
+    p=canonical_dir_path(path)
     s=p.lstat()
     require(stat.S_ISDIR(s.st_mode) and s.st_uid==os.getuid() and not s.st_mode&0o077)
     return p
@@ -116,12 +127,19 @@ def load_worker(name):
 class VaultGuard:
     def __init__(self,root,mode,app_pid=None):
         self.root=fixed_dir(root)
+        self.root_id=self.identity_of(self.root)
         self.mode=mode
         self.app_pid=app_pid
         require(mode in ('live','synthetic'))
 
+    @staticmethod
+    def identity_of(path):
+        meta=path.stat()
+        return meta.st_dev,meta.st_ino
+
     def check(self):
         root=fixed_dir(self.root)
+        require(self.identity_of(root)==self.root_id)
         identity=read_private(root/'Identity',32).decode('ascii')
         require(IDENTITY.fullmatch(identity))
         mounted=root/'Unlocked'
@@ -160,6 +178,8 @@ class VaultGuard:
             require(len(row)==6 and Path(row[-1]).name=='LifeLog')
             session=digest(json.dumps([self.app_pid,row[:5],status.st_dev,status.st_ino]).encode())
         binding=[identity,meta.st_dev,meta.st_ino,session,self.mode]
+        require(self.identity_of(fixed_dir(root))==self.root_id)
+        require(self.identity_of(fixed_dir(store))==(meta.st_dev,meta.st_ino))
         return store,digest(json.dumps(binding,separators=(',',':')).encode())
 
 
