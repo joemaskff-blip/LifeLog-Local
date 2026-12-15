@@ -49,7 +49,7 @@ jobs:
           bundleBuild=$(plutil -extract CFBundleVersion raw LifeLog.app/Contents/Info.plist)
           echo "Built LifeLog $version ($bundleBuild) on $(sw_vers -productVersion) $(uname -m)"
           if [[ "$GITHUB_REF" == refs/heads/development/cp26-30-final-candidate ]]; then test "$bundleBuild" = 30002; fi
-          if [[ "$GITHUB_REF" == refs/heads/development/cp31-35-intelligence-engine ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/development/cp31-35-intelligence-engine || "$GITHUB_REF" == refs/heads/development/cp35-r1-candidate ]]; then
             test "$bundleBuild" = 35003
             test "$(cat LifeLog.app/Contents/Resources/BuildProvenance.txt)" = "$GITHUB_SHA"
           fi
@@ -67,7 +67,7 @@ jobs:
             exit 1
           fi
       - name: Render synthetic research dashboard in the native app
-        if: github.ref == 'refs/heads/development/cp21-25-research-engine' || github.ref == 'refs/heads/development/cp26-30-final-candidate' || github.ref == 'refs/heads/development/cp31-35-intelligence-engine'
+        if: github.ref == 'refs/heads/development/cp21-25-research-engine' || github.ref == 'refs/heads/development/cp26-30-final-candidate' || github.ref == 'refs/heads/development/cp31-35-intelligence-engine' || github.ref == 'refs/heads/development/cp35-r1-candidate'
         run: |
           set -euo pipefail
           imageDir="$RUNNER_TEMP/lifelog-candidate/Dashboard"
@@ -75,7 +75,7 @@ jobs:
           /usr/bin/sips -g pixelWidth -g pixelHeight "$imageDir"/*.png
           (cd "$imageDir" && shasum -a 256 *.png > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
       - name: Package the tested candidate, not a release
-        if: github.ref == 'refs/heads/development/1.0-rc-candidate' || github.ref == 'refs/heads/development/cp15-core-integration' || github.ref == 'refs/heads/development/cp16-20-product-candidate' || github.ref == 'refs/heads/development/cp21-25-research-engine' || github.ref == 'refs/heads/development/cp26-30-final-candidate' || github.ref == 'refs/heads/development/cp31-35-intelligence-engine'
+        if: github.ref == 'refs/heads/development/1.0-rc-candidate' || github.ref == 'refs/heads/development/cp15-core-integration' || github.ref == 'refs/heads/development/cp16-20-product-candidate' || github.ref == 'refs/heads/development/cp21-25-research-engine' || github.ref == 'refs/heads/development/cp26-30-final-candidate' || github.ref == 'refs/heads/development/cp31-35-intelligence-engine' || github.ref == 'refs/heads/development/cp35-r1-candidate'
         run: |
           set -euo pipefail
           candidate="$RUNNER_TEMP/lifelog-candidate"
@@ -92,7 +92,7 @@ jobs:
             shasum -a 256 -c SHA256SUMS
           )
       - name: Retain candidate artifact for review
-        if: github.ref == 'refs/heads/development/1.0-rc-candidate' || github.ref == 'refs/heads/development/cp15-core-integration' || github.ref == 'refs/heads/development/cp16-20-product-candidate' || github.ref == 'refs/heads/development/cp21-25-research-engine' || github.ref == 'refs/heads/development/cp26-30-final-candidate' || github.ref == 'refs/heads/development/cp31-35-intelligence-engine'
+        if: github.ref == 'refs/heads/development/1.0-rc-candidate' || github.ref == 'refs/heads/development/cp15-core-integration' || github.ref == 'refs/heads/development/cp16-20-product-candidate' || github.ref == 'refs/heads/development/cp21-25-research-engine' || github.ref == 'refs/heads/development/cp26-30-final-candidate' || github.ref == 'refs/heads/development/cp31-35-intelligence-engine' || github.ref == 'refs/heads/development/cp35-r1-candidate'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: LifeLog-macOS-arm64-candidate

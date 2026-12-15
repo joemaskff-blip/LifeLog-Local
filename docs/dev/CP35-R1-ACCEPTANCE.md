@@ -1,6 +1,6 @@
 # LifeLog CP35-R1 · 0.35.0 Build 35003
 
-同一独立开发分支 `development/cp31-35-intelligence-engine`。基线是 `779ee70fbdae0452706c3f98a84808b86067f17a` / Build 35002，[三项基线 CI](https://github.com/joemaskff-blip/LifeLog-Local/actions/runs/49527314336) 只为历史证据。新安装包须从 exact HEAD 的三项工作通过后交付。持续不连接用户电脑、真实资料、账号或交易账户；不合并 main，不发布 1.0，不删除旧程序或资料。
+R1 独立验收分支 `development/cp35-r1-candidate`。GitHub 两次未确认原候选分支的写入，故保留 `development/cp31-35-intelligence-engine`，单独运行并交付 R1。基线是 `779ee70fbdae0452706c3f98a84808b86067f17a` / Build 35002，[三项基线 CI](https://github.com/joemaskff-blip/LifeLog-Local/actions/runs/49527314336) 只为历史证据。新安装包须从 exact HEAD 的三项工作通过后交付。持续不连接用户电脑、真实资料、账号或交易账户；不合并 main，不发布 1.0，不删除旧程序或资料。
 
 ## 修复、证据及范围
 
