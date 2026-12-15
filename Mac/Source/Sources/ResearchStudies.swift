@@ -7,6 +7,7 @@ private struct LLStudy:Decodable,Identifiable {
         var id:String{baseline_day+"-"+comparison_day}
     }
     let min_effect:Double
+    let previous_id,protocol_note:String?
     let schedule:[Pair]?
     var id:String {study_id}
 }
@@ -22,7 +23,18 @@ private struct LLStudyReadout:Decodable {
     let observed_pairs,missing_pairs:Int?
     let caveats:[String]?
 }
+private struct LLAdherence:Decodable {
+    struct Entry:Decodable,Identifiable {
+        let day,state:String
+        var id:String {day}
+    }
+    let method:String
+    let recorded:Int
+    let unreported:Int?
+    let latest:[Entry]
+}
 private struct LLStudyReply:Decodable {
+    let adherence:LLAdherence?
     let studies:[LLStudy]?
     let study:LLStudy?
     let analysis:LLStudyReadout?
@@ -35,6 +47,11 @@ private struct LLStudyReply:Decodable {
     @State private var title=""
     @State private var chosen="foreground_minutes"
     @State private var direction="increase"
+    @State private var protocolNote=""
+    @State private var predecessor:String?
+    @State private var selectedAdherence:LLAdherence?
+    @State private var pendingAttendance:String?
+    @State private var openAttendance=false
     @State private var start=LLStatCalendar.days(Date(),1)
     @State private var length=14
     @State private var effectText="10"
@@ -55,6 +72,13 @@ private struct LLStudyReply:Decodable {
                     DisclosureGroup("登记自愿实验") {
                         VStack(alignment:.leading,spacing:9){
                             TextField("假设标题",text:$title)
+                            TextField("自愿干预做法（可留空）",text:$protocolNote)
+                            if let predecessor {
+                                HStack {
+                                    Text(verbatim:"基于旧方案 "+String(predecessor.prefix(10))+" 创建新方案；不改写旧记录。").font(.caption)
+                                    Button("改为独立方案"){self.predecessor=nil}.buttonStyle(.link)
+                                }
+                            }
                             Picker("预先确定的指标",selection:$chosen){
                                 Text("可观测活动分钟").tag("foreground_minutes");Text("记录事件数").tag("observed_events")
                             }
@@ -83,8 +107,24 @@ private struct LLStudyReply:Decodable {
                                     }
                                 }
                             }
-                            Button("查看证据与分析"){run(["mode":"analyze","study_id":plan.id])}.buttonStyle(.link)
+                            if let note=plan.protocol_note {Text(verbatim:note).font(.caption).textSelection(.enabled)}
+                            if let prior=plan.previous_id {Text(verbatim:"上一方案 "+String(prior.prefix(10))).font(.caption).foregroundStyle(.secondary)}
+                            HStack {
+                                Button("查看证据与分析"){run(["mode":"analyze","study_id":plan.id])}.buttonStyle(.link)
+                                Button("以此为基础修订"){predecessor=plan.id;title=plan.title;protocolNote=plan.protocol_note ?? "";confirmed=false}.buttonStyle(.link)
+                                if plan.schedule?.contains(where:{$0.comparison_day==dayKey(Date())})==true {
+                                    Button("记录今日自愿执行…"){pendingAttendance=plan.id;openAttendance=true}.buttonStyle(.link)
+                                }
+                            }
                         }.frame(maxWidth:.infinity,alignment:.leading).padding(10).glass(12)
+                    }
+                    if let selectedAdherence {
+                        VStack(alignment:.leading,spacing:4){
+                            Text("自述执行情况 · 未独立核实").font(.headline)
+                            ForEach(selectedAdherence.latest){e in
+                                Text(verbatim:e.day+" · "+(e.state=="followed" ? "自述已执行" : e.state=="not_followed" ? "自述未执行":"自述不确定")).font(.caption)
+                            }
+                        }
                     }
                     if let outcome {
                         Text(verbatim:label(outcome.status)).font(.headline)
@@ -108,7 +148,13 @@ private struct LLStudyReply:Decodable {
             if !error.isEmpty {Text(error).foregroundStyle(.orange)}
         }.padding(22).frame(width:690,height:560)
          .onAppear {run(["mode":"list"])}
-         .onDisappear {generation=UUID();plans=[];outcome=nil}
+         .onDisappear {generation=UUID();plans=[];outcome=nil;selectedAdherence=nil}
+         .confirmationDialog("只记录你的自述，不改变分组或已有依据。",isPresented:$openAttendance,titleVisibility:.visible){
+            Button("我自愿执行了"){attend("followed")}
+            Button("我没有执行"){attend("not_followed")}
+            Button("我不确定"){attend("unsure")}
+            Button("取消",role:.cancel){pendingAttendance=nil}
+         }
     }
     private func label(_ status:String)->String {
         switch status {
@@ -121,10 +167,19 @@ private struct LLStudyReply:Decodable {
     }
     private func commit(){
         guard let effect=Double(effectText),effect.isFinite,effect>0 else{return}
-        let plan:[String:Any]=["title":title,"start_day":dayKey(start),
+        var plan:[String:Any]=["title":title.trimmingCharacters(in:.whitespacesAndNewlines),"start_day":dayKey(start),
                                "end_day":dayKey(LLStatCalendar.days(start,length-1)),"metric":chosen,
                                "axis":"paired","direction":direction,"min_effect":effect,"design":"voluntary_randomized"]
-        run(["mode":"commit","plan":plan,"confirmed":true,"randomize":true])
+        let note=protocolNote.trimmingCharacters(in:.whitespacesAndNewlines)
+        if !note.isEmpty {plan["protocol_note"]=note}
+        var request:[String:Any]=["mode":"commit","plan":plan,"confirmed":true,"randomize":true]
+        if let predecessor {request["previous_id"]=predecessor}
+        run(request)
+    }
+    private func attend(_ state:String){
+        guard let id=pendingAttendance else{return}
+        pendingAttendance=nil
+        run(["mode":"attest","study_id":id,"day":dayKey(Date()),"state":state,"confirmed":true])
     }
     private func run(_ p:[String:Any]){
         guard !busy,let input=try? JSONSerialization.data(withJSONObject:p) else{return}
@@ -136,12 +191,13 @@ private struct LLStudyReply:Decodable {
                 DispatchQueue.main.async {
                     guard generation==ticket else{return}
                     guard Worker.vaultID==session,(try? Worker.checkStore()) != nil else {
-                        busy=false;plans=[];outcome=nil;return
+                        busy=false;plans=[];outcome=nil;selectedAdherence=nil;return
                     }
                     busy=false
                     if let rows=result.studies {plans=rows}
-                    if let study=result.study,result.analysis==nil {plans.insert(study,at:0); confirmed=false;title=""}
-                    outcome=result.analysis
+                    if let study=result.study,result.analysis==nil {plans.insert(study,at:0);confirmed=false;title="";protocolNote="";predecessor=nil}
+                    if let analysis=result.analysis{outcome=analysis}
+                    selectedAdherence=result.adherence
                 }
             } catch {
                 DispatchQueue.main.async {

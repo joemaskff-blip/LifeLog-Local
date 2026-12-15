@@ -1,0 +1,511 @@
+{
+  "schema": "lifelog.capability-matrix.v1",
+  "baseline_commit": "7b4f462fefe070b205d45d4c174bd5b0292d7f8f",
+  "baseline_ci": "https://github.com/joemaskff-blip/LifeLog-Local/actions/runs/49499232806",
+  "baseline_artifact": 16859307692,
+  "baseline_scope": "runner plus synthetic fixture; no real user device or account",
+  "rows": [
+    {
+      "stage": "CP01",
+      "goal": "Capture/minimal evidence-first baseline",
+      "source": [
+        "Mac/Source/Sources/Model.swift",
+        "Mac/WorkerSource/lifelog.py"
+      ],
+      "execution_chain": "Journal/shortcuts → outbox/files → worker scan",
+      "input_output": "activity markers / idempotent receipt",
+      "persistence": "encrypted vault SQLite and preserved input",
+      "tests": [
+        "Mac/test060.py",
+        "Mac/test061.py"
+      ],
+      "status": "partial",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Phone/iCloud and real macOS permissions not accepted.",
+      "device_acceptance": "Phone/iCloud and real macOS permissions not accepted.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP02",
+      "goal": "High-fidelity daily evidence and cleanup preview",
+      "source": [
+        "Mac/WorkerSource/analysis.py",
+        "Mac/WorkerSource/retention_evidence.py"
+      ],
+      "execution_chain": "analyze → committed Daily pair; preview only",
+      "input_output": "record and object hash / daily JSON and Markdown",
+      "persistence": "encrypted vault source and derived pairs",
+      "tests": [
+        "Mac/test013_archive.py",
+        "Mac/test013_preview.py"
+      ],
+      "status": "implemented",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Installed-delete behavior not evaluated; no automatic cleanup enabled.",
+      "device_acceptance": "Installed-delete behavior not evaluated; no automatic cleanup enabled.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP03",
+      "goal": "Archive recovery",
+      "source": [
+        "Mac/WorkerSource/analysis.py"
+      ],
+      "execution_chain": "write staged pair → commit index and recover",
+      "input_output": "daily payload / validated pair",
+      "persistence": "SQLite plus staged filesystem writes",
+      "tests": [
+        "Mac/test013_recovery.py"
+      ],
+      "status": "implemented",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Disk pressure on real filesystem and unattended kill recovery need independent validation.",
+      "device_acceptance": "Disk pressure on real filesystem and unattended kill recovery need independent validation.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP04",
+      "goal": "Semantic retrieval",
+      "source": [
+        "Mac/WorkerSource/memory.py"
+      ],
+      "execution_chain": "memory → approved content → lexical/BGE search",
+      "input_output": "query / scoped evidence IDs",
+      "persistence": "encrypted source plus rebuildable index",
+      "tests": [
+        "Mac/test140_memory.py",
+        "Mac/test141_rebuild.py"
+      ],
+      "status": "partial",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Synthetic, not personal realism; native resource testing pending.",
+      "device_acceptance": "Synthetic, not personal realism; native resource testing pending.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP05",
+      "goal": "Cross-source paths",
+      "source": [
+        "Mac/WorkerSource/paths.py"
+      ],
+      "execution_chain": "Atlas paths read-only → typed relationship",
+      "input_output": "recorded timestamps / facts and uncertain relations",
+      "persistence": "source DB, computed projection",
+      "tests": [
+        "Mac/test150_paths.py"
+      ],
+      "status": "implemented",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Not proof of attention or causality; clock alignment needs validation.",
+      "device_acceptance": "Not proof of attention or causality; clock alignment needs validation.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP06",
+      "goal": "Historical trading and as-of replay",
+      "source": [
+        "Mac/WorkerSource/trade_replay.py",
+        "Mac/WorkerSource/mt5_history.py"
+      ],
+      "execution_chain": "normalized records → guarded replay",
+      "input_output": "trade history and known observations / context",
+      "persistence": "SQLite indexed evidence",
+      "tests": [
+        "Mac/test160_trade_replay.py"
+      ],
+      "status": "partial",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "No complete live lifecycle/R/P&L or native terminal evidence.",
+      "device_acceptance": "No complete live lifecycle/R/P&L or native terminal evidence.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP07",
+      "goal": "Independent backup and restore",
+      "source": [
+        "Mac/WorkerSource/lifelog.py",
+        "Tools/verify_synthetic_restore.py"
+      ],
+      "execution_chain": "snapshot → verified copy → isolated restore",
+      "input_output": "database and objects / verified result",
+      "persistence": "encrypted export on supported Mac and restore folder",
+      "tests": [
+        "Mac/test013_restore.py"
+      ],
+      "status": "partial",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Real-device rollback and storage failure acceptance remain.",
+      "device_acceptance": "Real-device rollback and storage failure acceptance remain.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP08",
+      "goal": "Binding resource limits",
+      "source": [
+        "Mac/Source/Sources/Archive.swift",
+        "Tools/bench_rc_soak.py"
+      ],
+      "execution_chain": "idle/power gates → incremental local processing",
+      "input_output": "record/media fixtures / timings",
+      "persistence": "application state and SQLite work",
+      "tests": [
+        "Mac/test180_stress.py"
+      ],
+      "status": "partial",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Benchmarks are accelerated metadata or small-media fixtures, not real sustained workloads.",
+      "device_acceptance": "Benchmarks are accelerated metadata or small-media fixtures, not real sustained workloads.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP09",
+      "goal": "External access architecture",
+      "source": [
+        "Tools/external_read.py"
+      ],
+      "execution_chain": "fixture-only local API → scope/audit",
+      "input_output": "token and aggregate / bounded result",
+      "persistence": "private fixture control dir",
+      "tests": [
+        "Mac/test190_external.py"
+      ],
+      "status": "prototype",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Not a production live connection.",
+      "device_acceptance": "Not a production live connection.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP10",
+      "goal": "Build and review gate",
+      "source": [
+        "Mac/build.sh",
+        ".github/workflows/checks.yml"
+      ],
+      "execution_chain": "Swift build → signing check → native smoke",
+      "input_output": "source / app candidate",
+      "persistence": "CI retention",
+      "tests": [
+        "Mac/test220_product_flows.py"
+      ],
+      "status": "implemented",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Ad-hoc signature, not notarized app or real-device acceptance.",
+      "device_acceptance": "Ad-hoc signature, not notarized app or real-device acceptance.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP11",
+      "goal": "Evidence-conditioned retrieval",
+      "source": [
+        "Mac/WorkerSource/atlas.py",
+        "Mac/WorkerSource/memory.py"
+      ],
+      "execution_chain": "Atlas recovers full source and refuses insufficient input",
+      "input_output": "query / source-bound excerpt",
+      "persistence": "memory cache and original record",
+      "tests": [
+        "Mac/test211_memory.py",
+        "Mac/test217_evidence.py"
+      ],
+      "status": "partial",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Reject and quality metrics only bounded by verified corpus/model.",
+      "device_acceptance": "Reject and quality metrics only bounded by verified corpus/model.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP12",
+      "goal": "Mounted-vault local reads",
+      "source": [
+        "Tools/local_vault_read.py"
+      ],
+      "execution_chain": "token → verified mount, fields and dates → recheck and audit",
+      "input_output": "short-lived scoped token / counts",
+      "persistence": "private control state, read-only vault",
+      "tests": [
+        "Mac/test200_local_read.py"
+      ],
+      "status": "implemented",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Real Mac governance and deployment still need independent acceptance.",
+      "device_acceptance": "Real Mac governance and deployment still need independent acceptance.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP13",
+      "goal": "Private MCP and Notion adapters",
+      "source": [
+        "Tools/cp13_tunnel_bridge.py",
+        "Tools/notion_projection_sync.py"
+      ],
+      "execution_chain": "stdio shim / mock Notion transport",
+      "input_output": "approved typed calls / projected data",
+      "persistence": "local grant and opt-in queue",
+      "tests": [
+        "Mac/test192_tunnel.py",
+        "Mac/test193_notion.py"
+      ],
+      "status": "partial",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "No real external tenant or iPhone connection.",
+      "device_acceptance": "No real external tenant or iPhone connection.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP14",
+      "goal": "Observe-only MT5 intake",
+      "source": [
+        "MT5/LifeLogPassive.mq5",
+        "Mac/WorkerSource/mt5_collector.py"
+      ],
+      "execution_chain": "observe terminal → spool packet → validated receiver",
+      "input_output": "native-shaped packet / scoped evidence",
+      "persistence": "protected spool plus encrypted ledger",
+      "tests": [
+        "Mac/test160_mt5_collector.py"
+      ],
+      "status": "partial",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "MetaEditor and demo terminal not tested. No order execution.",
+      "device_acceptance": "MetaEditor and demo terminal not tested. No order execution.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP15",
+      "goal": "Integrated regression and candidate",
+      "source": [
+        "docs/dev/CP15-SECURITY.md",
+        "Mac/Source/Sources/LocalReadSettings.swift"
+      ],
+      "execution_chain": "UI and worker → validated build",
+      "input_output": "source / test evidence",
+      "persistence": "candidate checkpoint",
+      "tests": [
+        "Mac/test206_bundle_read_controls.py"
+      ],
+      "status": "implemented",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Historical CP15 Mac failure is not a later pass; see CP16.",
+      "device_acceptance": "Historical CP15 Mac failure is not a later pass; see CP16.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP16",
+      "goal": "Mac compatibility and root identity",
+      "source": [
+        "Tools/local_vault_read.py",
+        "Tools/check_local_acceptance.sh"
+      ],
+      "execution_chain": "canonical system alias and replaced-root detection",
+      "input_output": "local private directory / gated result",
+      "persistence": "private local control",
+      "tests": [
+        "Mac/test200_local_read.py"
+      ],
+      "status": "implemented",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Known temporary-path false denial fixed; hardware and unattended deployment separate.",
+      "device_acceptance": "Known temporary-path false denial fixed; hardware and unattended deployment separate.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP17",
+      "goal": "Grounded local BGE/Qwen",
+      "source": [
+        "Mac/WorkerSource/memory.py",
+        "Mac/WorkerSource/atlas.py",
+        "Mac/bench_cp17_qwen_linux.py"
+      ],
+      "execution_chain": "pinned optional models → evidence guard → local output",
+      "input_output": "synthetic query / findings or refusal",
+      "persistence": "local optional models, separate derived data",
+      "tests": [
+        "Mac/test217_evidence.py"
+      ],
+      "status": "partial",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "CP20 held-out 71.55% precision and 96.21% recall; do not infer user-corpus reliability.",
+      "device_acceptance": "CP20 held-out 71.55% precision and 96.21% recall; do not infer user-corpus reliability.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP18",
+      "goal": "Typed local views and UI consent",
+      "source": [
+        "Tools/local_typed_views.py",
+        "Mac/Source/Sources/LocalReadSettings.swift"
+      ],
+      "execution_chain": "operator grants counts; optional projection → query",
+      "input_output": "pinned reviewed content / bounded typed results",
+      "persistence": "private policy and NDJSON audit",
+      "tests": [
+        "Mac/test204_local_query_types.py",
+        "Mac/test206_bundle_read_controls.py"
+      ],
+      "status": "partial",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Typed projection CLI-only; live administration and Data tenancy unverified.",
+      "device_acceptance": "Typed projection CLI-only; live administration and Data tenancy unverified.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP19",
+      "goal": "Passive MT5 UI and safe cutoff",
+      "source": [
+        "Mac/Source/Sources/TradingReview.swift",
+        "Mac/WorkerSource/trade_intake.py",
+        "Mac/WorkerSource/trade_observed.py"
+      ],
+      "execution_chain": "worker polls protected mailbox → dated review",
+      "input_output": "observation / observed-only replay",
+      "persistence": "encrypted vault, plaintext protected local spool",
+      "tests": [
+        "Mac/test160_trade_intake.py",
+        "Mac/test160_lifecycle.py"
+      ],
+      "status": "partial",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Complete SL/TP events, commissions, swaps, R/P&L and native deployment remain.",
+      "device_acceptance": "Complete SL/TP events, commissions, swaps, R/P&L and native deployment remain.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP20",
+      "goal": "Full source-to-original and release contract",
+      "source": [
+        "Mac/test220_product_flows.py",
+        "docs/dev/CP20-PRODUCT-ACCEPTANCE.md"
+      ],
+      "execution_chain": "synthetic import → archive → memory → restore and same reference",
+      "input_output": "synthetic records / unchanged evidence",
+      "persistence": "candidate archive",
+      "tests": [
+        "Mac/test220_product_flows.py"
+      ],
+      "status": "implemented",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Physical test and release approval remain separate.",
+      "device_acceptance": "Physical test and release approval remain separate.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP21",
+      "goal": "Unified observed metrics",
+      "source": [
+        "Mac/WorkerSource/statistics.py"
+      ],
+      "execution_chain": "SQLite source status → matched duration union",
+      "input_output": "device events / coverage and grouped stats",
+      "persistence": "same encrypted store, derived cache",
+      "tests": [
+        "Mac/test221_statistics.py"
+      ],
+      "status": "partial",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Fixed UTC+08, app roles do not infer intent, coverage never equated to complete day.",
+      "device_acceptance": "Fixed UTC+08, app roles do not infer intent, coverage never equated to complete day.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP22",
+      "goal": "Local periodic reporting",
+      "source": [
+        "Mac/Source/Sources/ResearchReports.swift",
+        "Mac/WorkerSource/statistics.py"
+      ],
+      "execution_chain": "idle job → report / UI report read & export",
+      "input_output": "versioned observed stats / MD + structured JSON",
+      "persistence": "encrypted database, no implicit upload",
+      "tests": [
+        "Mac/test250_product_research.py"
+      ],
+      "status": "partial",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Native scheduling, deeper histories and report completeness need device acceptance.",
+      "device_acceptance": "Native scheduling, deeper histories and report completeness need device acceptance.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP23",
+      "goal": "Native dashboard and evidence navigation",
+      "source": [
+        "Mac/Source/Sources/ResearchDashboard.swift",
+        "Mac/Source/Sources/ResearchSamples.swift"
+      ],
+      "execution_chain": "worker statistics → SwiftUI grouping → source revalidation",
+      "input_output": "bounded statistics / date+role+device visuals",
+      "persistence": "no parallel statistics database",
+      "tests": [
+        "Mac/test250_product_research.py"
+      ],
+      "status": "implemented",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Native runner original screenshots; human hardware and full UI accessibility testing open.",
+      "device_acceptance": "Native runner original screenshots; human hardware and full UI accessibility testing open.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP24",
+      "goal": "Scoped alternative for external analysis",
+      "source": [
+        "Tools/external_analysis_package.py"
+      ],
+      "execution_chain": "explicit aggregate scope → staging → verify and publish",
+      "input_output": "dates/metric consent / JSON CSV Markdown bundle",
+      "persistence": "local user-selected protected output",
+      "tests": [
+        "Mac/test240_external_package.py"
+      ],
+      "status": "partial",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Not automatic ChatGPT Data/Notion, no actual external tenant access.",
+      "device_acceptance": "Not automatic ChatGPT Data/Notion, no actual external tenant access.",
+      "device_verified": false
+    },
+    {
+      "stage": "CP25",
+      "goal": "Voluntary hypothesis and behavior studies",
+      "source": [
+        "Mac/WorkerSource/research.py",
+        "Mac/Source/Sources/ResearchStudies.swift"
+      ],
+      "execution_chain": "user preregistration → fixed dates → post-end comparison",
+      "input_output": "paired scoped observed outcomes / effect or insufficient",
+      "persistence": "encrypted research rows",
+      "tests": [
+        "Mac/test225_research.py"
+      ],
+      "status": "partial",
+      "test_status": "exercised_by_exact_CP25_suite",
+      "ci": "CP25 exact combined baseline; see root baseline_ci",
+      "known_defect": "Adherence, psychological state and causality not inferred; no automatic intervention.",
+      "device_acceptance": "Adherence, psychological state and causality not inferred; no automatic intervention.",
+      "device_verified": false
+    }
+  ]
+}

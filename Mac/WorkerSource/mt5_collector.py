@@ -38,6 +38,7 @@ GAPS = frozenset(("deal_unreadable", "deal_fields_unreadable", "deal_reference_m
     "history_backfill_unavailable", "realtime_quote_unavailable"))
 USER_REASONS = frozenset(("manual", "stop_loss", "take_profit", ""))
 EPOCH = re.compile(r"[a-f0-9]{9,24}\Z")
+CURRENCY = re.compile(r"[A-Z][A-Z0-9]{1,7}\Z")
 SIGNED = re.compile(r"-?[0-9]{1,15}(?:\.[0-9]{1,10})?\Z")
 
 
@@ -83,6 +84,18 @@ def parse_chunk(blob, filename, source, symbol, binding=None):
             records.append(dict(kind="deal",deal_id=mt5_history.ident(deal),order_id=mt5_history.ident(order),
                 position_id=mt5_history.ident(position),symbol=sym,raw_server_ms=number(raw,1),terminal_seen_upper_ms=int(seen),
                 side=side,entry=entry,volume=mt5_history.quantity(volume),price=mt5_history.quantity(price),reason=reason))
+        elif row[0]=="F" and len(row)==11 and binding is not None:
+            _,deal,sym,raw,deal_seen,seen,currency,*values=row
+            first_observation,financial_observation=number(deal_seen,999),number(seen,999)
+            if (sym!=symbol or first_observation%1000!=999 or financial_observation%1000!=999
+                    or financial_observation<first_observation or not CURRENCY.fullmatch(currency)):
+                raise ValueError("invalid observed deal economics")
+            if not all(SIGNED.fullmatch(v) and abs(decimal.Decimal(v))<decimal.Decimal("1e12") for v in values):
+                raise ValueError("invalid bounded money amount")
+            records.append(dict(kind="finance",deal_id=mt5_history.ident(deal),symbol=sym,raw_server_ms=number(raw,1),
+                                terminal_seen_upper_ms=financial_observation,deal_seen_upper_ms=first_observation,
+                                currency=currency,gross=values[0],
+                                commission=values[1],swap=values[2],fee=values[3]))
         elif row[0] in ("B","U") and len(row)==9 and (row[0]=="B" or binding is not None):
             _,frame,sym,raw,seen,*prices=row
             if sym!=symbol or frame not in FRAMES or number(seen,999)%1000!=999:
@@ -244,6 +257,8 @@ def normalized(db, source, symbol, *, valid_from_ms, valid_until_ms, broker_offs
             if row["kind"]=="snapshot":
                 snapshots+=1  # Not normalized into invented historical protection events.
                 continue
+            if row["kind"] in ("finance","quote","developing"):
+                continue  # not a normalized fill or closed candle
             if row["kind"]=="bar":
                 frame=row["frame"]
                 utc_open=row["raw_open_ms"]-broker_offset_minutes*60000

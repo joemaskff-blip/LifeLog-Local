@@ -9,6 +9,19 @@ SEMANTIC_FLOOR=0.44
 ENFORCE_PROJECT_ANCHOR=True
 TOPICAL_FLOOR=0.42
 EVIDENCE_POLICY=True
+RELEVANCE_POLICY=True
+NATURAL_QUERY=re.compile(r'[\u3400-\u9fff]{7,}')
+BROAD_QUERY=re.compile(r'还要|还是|或者|分别|同时|以及|对比|怎么变|有没有改|新旧|原来|旧安排|哪些|哪几|有没有.*变|过去|先后')
+def relevant_tail(query,hits):
+ # For a natural single-topic question with a strongly supported leader,
+ # do not dump the low-similarity semantically associated tail. Keep exact
+ # matches and comparisons/multi-source requests, where diverse recall is key.
+ if not RELEVANCE_POLICY or ' + ' in query or not NATURAL_QUERY.search(query) or BROAD_QUERY.search(query):
+    return hits
+ leader=next((r for _,r in hits),None)
+ if not leader or leader['similarity']<.70:return hits
+ floor=leader['similarity']-.20
+ return [(score,r) for score,r in hits if r['match_reason']!='语义相近' or r['similarity']>=floor]
 def identity_terms(query):
  # A similarity score is not proof of a specific identifier.
  return [w for w in query.split() if re.search(r'编号|证件号|账号|验证码|单号',w)]
@@ -361,6 +374,7 @@ def run(con,home,api,args,request):
         entry['identity']=(e['kind'],normalize(e.get('edited') or content(e)) or e['id'])
         hits.append((best[0],entry))
  hits.sort(key=lambda pair:-pair[0])
+ if not literal and '+' not in source:hits=relevant_tail(q,hits)
  unique={}
  for score,r in hits:
     key=r.pop('identity')

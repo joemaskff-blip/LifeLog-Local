@@ -6,6 +6,7 @@ def module(name):
  result=importlib.util.module_from_spec(spec);spec.loader.exec_module(result)
  return result
 memory=module('memory')
+GROUNDED_REPLY=True
 daily=module('analysis')
 def encode(x):return json.dumps(x,ensure_ascii=False,separators=(',',':'))
 def hashof(x):return hashlib.sha256(encode(x).encode()).hexdigest()
@@ -212,13 +213,14 @@ def evidence(c,home,api,args,query,rows):
             lo=max(w['start'],midnight+hours[0]*3600000)
             hi=min(w['end'],midnight+hours[1]*3600000)
             if lo<hi:matches.append(dict(w,start=lo,end=hi))
-    usage=timeblocks(matches)
+    usage=[dict(b,local_fact="observed_duration") for b in timeblocks(matches)]
     if '时间' in query or '时长' in query or '用时' in query:return usage
     return usage[:3]+[block(k+' · '+t,f'{len(group)} 条资料，摘录：'+group[0]['text'][:85],[r['id'] for r in group],'自动归类') for (k,t),group in topics(selected) if k in ('主题','项目','兴趣','关键词')][:4]
  if re.search('未完成|还没完成|待办|遗忘|没做完|忘了做',query):
     project=re.search(r'([A-Za-z0-9_-]+|[一-龥]{2,6})项目',term)
     if project:selected=[r for r in selected if project[1].split('的')[-1] in r['text'].lower()]
-    return [block(r['day']+' · '+r['source'],r['text'],[r['id']],'计划线索，完成情况未知') for r in pending(selected)[:8]]
+    return [dict(block(r['day']+' · '+r['source'],r['text'],[r['id']],'计划线索，完成情况未知'),
+                 local_fact='unverified_plan') for r in pending(selected)[:8]]
  views=bool(re.search('怎么想|看法|观点|想法|认为',query))
  q=re.sub(r'我之前对|我对|是怎么想的|怎么想的|的看法|的观点|想法|之前看到的那个|帮我回顾|所有记录|我研究过|研究过|工具有哪些',' ',query).strip()
  q=re.sub(r'人工智能工具','人工智能',q)
@@ -272,15 +274,81 @@ def explicit_model_refusal(raw):
     except (TypeError,ValueError):pass
  return False
 
+def natural_units(text):
+ # Keep punctuation and full clauses; never publish a cut conditional tail.
+ return [part.strip() for part in re.split(r'(?<=[。！？!?])|[\r\n]+',text) if part.strip()]
+
+def query_grams(question,n):
+ text=memory.normalize(question)
+ return {text[i:i+n] for i in range(len(text)-n+1) if re.fullmatch(r'[\u3400-\u9fff]{'+str(n)+r'}',text[i:i+n])}
+
+def safe_fallback(text,question):
+ units=natural_units(text)
+ grams=query_grams(question,2)
+ candidates=[]
+ for i,sentence in enumerate(units):
+    if not 4<=len(sentence)<=240:continue
+    score=sum(g in sentence for g in grams)
+    if score:candidates.append((score,-i,i,sentence))
+ if not candidates:return None
+ _,_,i,sentence=max(candidates)
+ # If a complete adjacent qualification is short enough, include it too,
+ # but only when the joined text is an exact contiguous substring.
+ for neighbor in (i+1,i-1):
+    if not 0<=neighbor<len(units):continue
+    left,right=(sentence,units[neighbor]) if neighbor>i else (units[neighbor],sentence)
+    if re.search(r'未知|(?:不|尚未|还没).{0,10}(?:确定|知道|确认)|条件|除非|只有|如果',units[neighbor]):
+        joined=left+right
+        if len(joined)<=240 and joined in text:return joined
+ return sentence
+
+BEFORE=re.compile(r'旧(?:记录|计划|方案)|原(?:先|计划|定)|之前(?:打算|计划|认为)|曾(?:计划|记录|认为)')
+AFTER=re.compile(r'更正[：:]|后续更正|改变主意|改为|改成|取消.*(?:改|不再)|后来.*(?:改|不再)')
+def competing_quotes(sources,question):
+ # High-precision markers only. Preserve both source statements in recorded
+ # date/time order; do not derive a latest truth or make cause/intent claims.
+ qwords=query_grams(question,3)
+ if not qwords:return {}
+ dated=[]
+ for i,source in enumerate(sources):
+    when=re.match(r'\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?',source['title'])
+    if not when:continue
+    for unit in natural_units(source['text']):
+        if 4<=len(unit)<=240:
+            dated.append((when[0],i,unit))
+ before=[x for x in dated if BEFORE.search(x[2])]
+ after=[x for x in dated if AFTER.search(x[2])]
+ pairs=[(l,r) for l in before for r in after if l[0]<r[0] and l[1]!=r[1]
+        and any(word in l[2] and word in r[2] for word in qwords)]
+ if not pairs:return {}
+ result={}
+ for when,i,quote in sorted({entry for pair in pairs for entry in pair}):
+    result.setdefault(i,quote)
+ return result if 2<=len(result)<=4 else {}
+
 def reply(home,question,sources):
  if not sources:return '资料不足，无法从当前可用记录确认。可以换个关键词或扩大时间范围。'
+ # A typed row from the local deterministic query is not a semantic
+ # match. A duration or literal plan statement may share no query words.
+ # Use the typed row directly; do not ask Qwen to reinterpret it.
+ typed={b.get('local_fact') for b in sources}
+ if typed in ({'observed_duration'},{'unverified_plan'}):
+    picks=[]
+    for i,b in enumerate(sources[:8],1):
+        literal=safe_fallback(b['text'],question) or (b['text'] if 4<=len(b['text'])<=240 else None)
+        if literal:picks.append(f"[{i}] {b['title']}\n{literal}")
+    if picks:
+        heading=('本机统计 · 前台时长不等于专注时长' if typed=={'observed_duration'}
+                 else '原记录里的计划线索 · 是否完成仍需你确认')
+        return heading+'\n\n'+'\n\n'.join(picks)
  # Constrained extractive generation. Only publish contiguous excerpts of the cited evidence.
  chosen={};mixed_refusal=False
+ contrast=competing_quotes(sources,question) if GROUNDED_REPLY else {}
  if daily.model_ready():
     try:
         data=dict(question=question,evidence=[dict(number=i+1,source=b['title'],type=b['label'],text=b['text']) for i,b in enumerate(sources)])
         raw=daily.infer(home,data,False)
-        if explicit_model_refusal(raw):return '资料不足，模型无法从以下检索线索确认答案。'
+        if explicit_model_refusal(raw) and not contrast:return '资料不足，模型无法从以下检索线索确认答案。'
         mixed_refusal=any(line.strip('。！! ')=='资料不足' for line in raw.splitlines())
         for line in raw.splitlines():
             match=re.fullmatch(r'\s*\[?([1-8])[\].、:：]\s*(.+?)\s*',line)
@@ -294,7 +362,20 @@ def reply(home,question,sources):
     except (OSError,ValueError,daily.subprocess.SubprocessError):pass
  title='Qwen 选摘 · 请对照原文' if chosen else '本机检索摘录 · 未获得可核验的模型摘要'
  if mixed_refusal:title+='。模型未确认结论'
- if not chosen:chosen={i:s['text'][:165] for i,s in enumerate(sources)}
+ if contrast:
+    title='记录包含前后不同说法 · 按记录时间列出，不判断最终事实'
+    chosen={**contrast,**{i:quote for i,quote in chosen.items() if i not in contrast}}
+ if not chosen:
+    if GROUNDED_REPLY:
+        # Named identifiers explicitly absent in the cited source cannot be
+        # filled with nearby codes or dates. Keep the original source links.
+        identity=re.search(r'编号|证件号|账号|验证码|单号',question)
+        missing=r'(?:(?:没有|未提供|未知|尚未取得|未记录).{0,12}(?:编号|证件号|账号|验证码|单号)|(?:编号|证件号|账号|验证码|单号).{0,8}(?:缺失|未知|未提供|待补))'
+        if identity and all(re.search(missing,s['text']) for s in sources):
+            return '资料不足，当前来源明确未提供所问编号。请查看原始记录。'
+        chosen={i:text for i,s in enumerate(sources) if (text:=safe_fallback(s['text'],question))}
+        if not chosen:return '资料不足，当前来源没有可完整引用的短句。请查看原始记录。'
+    else:chosen={i:s['text'][:165] for i,s in enumerate(sources)}
  if any('计划线索' in b['label'] for b in sources):title+='。是否完成仍需你确认'
  if any('前台约' in b['text'] for b in sources):title+='。前台时长不等于专注时长'
  if any('自动归类' in b['label'] for b in sources):title+='。主题由记录关键词归纳'
@@ -339,7 +420,7 @@ def chat(c,home,api,args,req,rows):
 
     if memory.EVIDENCE_POLICY:
         sources=[b for b in sources if not record_instruction(b['text'])]
-    stamp=hashof([6,query,question,sources])
+    stamp=hashof([7,daily.model_generation(),query,question,sources])
     cached=c.execute('select answer from ll_answers where stamp=?',(stamp,)).fetchone()
     answer=cached[0] if cached else reply(home,query,sources)
     payload=encode(dict(question=question,answer=answer,sources=sources))

@@ -10,3 +10,6 @@ The durable archive remains the local source of truth; retrieval and Qwen work f
 ## CP25 research candidate
 
 The source of truth remains SQLite items/verified archived objects and current review state. CP21 looks up authoritative observed intervals plus per-day fingerprints, CP22/23 project the same metrics, CP24 releases separately approved aggregate files, and CP25 holds prospective plans and queries the same day series. Derived caches and reports are stored in the same encrypted vault, not parallel databases.
+
+## CP30 Candidate
+See [the acceptance and rollback manual](CP30-OPERATOR-ACCEPTANCE.md), [the P0–P3 register](CP30-DEFECTS.md), and [the CP01–CP25 feature evidence matrix](CAPABILITY-MATRIX.json). Candidate build uses 0.30.0 (30001) on Apple Silicon/macOS 26+, not a formal 1.0 publication. Current and macOS 15 compatibility are different builds; verify matching SHA and expected skips before making claims. No personal device/account was used.

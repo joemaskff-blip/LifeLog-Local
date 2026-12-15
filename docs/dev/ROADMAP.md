@@ -17,3 +17,6 @@ Portable product flows and model quality are versioned with the candidate. Nativ
 ## CP25 research candidate
 
 Next: verify native real library acceptance, time-zone travel and category corrections UX, data export/permission management, independent natural-language benchmarks and explicit MT5/Notion/iPhone acceptance gates. No automatic deletion or intervention.
+
+## CP30 Candidate
+See [the acceptance and rollback manual](CP30-OPERATOR-ACCEPTANCE.md), [the P0–P3 register](CP30-DEFECTS.md), and [the CP01–CP25 feature evidence matrix](CAPABILITY-MATRIX.json). Candidate build uses 0.30.0 (30001) on Apple Silicon/macOS 26+, not a formal 1.0 publication. Current and macOS 15 compatibility are different builds; verify matching SHA and expected skips before making claims. No personal device/account was used.

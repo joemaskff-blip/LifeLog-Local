@@ -23,3 +23,6 @@ CP17 improved evidence filtering and local Qwen refusal/quote handling, with 1,0
 ## CP25 research candidate
 
 CP21–CP25 product candidate uses shared observed statistics, deterministic reports, interactive native overview, scope-bound local analysis packages and voluntary preregistered studies. See [completion matrix](CP25-PRODUCT-ACCEPTANCE.md).
+
+## CP30 Candidate
+See [the acceptance and rollback manual](CP30-OPERATOR-ACCEPTANCE.md), [the P0–P3 register](CP30-DEFECTS.md), and [the CP01–CP25 feature evidence matrix](CAPABILITY-MATRIX.json). Candidate build uses 0.30.0 (30001) on Apple Silicon/macOS 26+, not a formal 1.0 publication. Current and macOS 15 compatibility are different builds; verify matching SHA and expected skips before making claims. No personal device/account was used.

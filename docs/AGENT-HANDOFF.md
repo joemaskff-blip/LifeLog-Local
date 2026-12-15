@@ -47,3 +47,6 @@ Start with [CP20 product acceptance](dev/CP20-PRODUCT-ACCEPTANCE.md) and [RESUME
 
 ## CP25 handoff
 Use `development/cp21-25-research-engine` exact GitHub HEAD (baseline db4994c); verify that the matching Actions run and each artifact belong to that SHA. Full portable sources, a binary-safe patch and reproducible evidence are in the candidate source ZIP. Start at `docs/dev/CP25-PRODUCT-ACCEPTANCE.md`, `Tools/check_local_acceptance.sh`, and the CP21–25 validation documents. Native CI renders synthetic screenshot files; it is not user-device acceptance. No formal release, main merge, real-account access, automatic deletion or automatic intervention.
+
+### CP30 independent review
+Use `development/cp26-30-final-candidate` and the exact artifact SHA. Read `docs/dev/CAPABILITY-MATRIX.json`, `CP30-DEFECTS.md`, `CP30-OPERATOR-ACCEPTANCE.md`, and all dated model evidence. Re-run `python3 -IB Tools/check_capability_matrix.py` and `bash Tools/check_local_acceptance.sh` from clean source. Confirm local immutable report revisions, dependency-proof stale handling, exact timestamp/currency trading observation only, independent sealed restore and same-day study attestation as self-report, not causal inference. Default no external services or actions. Device-dependent tests remain explicitly separate.

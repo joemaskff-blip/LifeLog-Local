@@ -11,6 +11,13 @@ private struct PassiveTradeEntry: Decodable {
     let refs: [String]
 }
 private struct PassiveTradeSummary: Decodable {
+    struct ReportedAmount:Decodable,Identifiable {
+        let currency,gross,commission,swap,fee,reported_components_subtotal:String
+        let count:Int
+        var id:String{currency}
+    }
+    let observed_money:[ReportedAmount]?
+    let known_money_deals,unknown_money_deals:Int?
     let source,symbol: String
     let observed_deals,observed_entries,observed_exits,observed_reversals: Int
     let clock_current,truncated: Bool
@@ -158,6 +165,15 @@ struct TradingReview: View {
                 VStack(alignment:.leading,spacing:4) {
                     Text(verbatim:"\(s.source) · \(s.symbol)：观察到 \(s.observed_deals) 笔，开仓 \(s.observed_entries) · 平仓 \(s.observed_exits) · 反手 \(s.observed_reversals)")
                     Text("总笔数、净收益、胜率未知").font(.caption).foregroundStyle(.secondary)
+                    if let amounts=s.observed_money,!amounts.isEmpty {
+                        DisclosureGroup("已记录费用与盈亏构成（不代表完整净收益）") {
+                            ForEach(amounts){a in
+                                Text(verbatim:"\(a.currency) · \(a.count) 笔 · 盈亏 \(a.gross) · 佣金 \(a.commission) · 掉期 \(a.swap) · 费用 \(a.fee) · 已见小计 \(a.reported_components_subtotal)")
+                                    .font(.caption.monospacedDigit())
+                            }
+                            Text("有金额记录 \(s.known_money_deals ?? 0) 笔 · 未知 \(s.unknown_money_deals ?? 0) 笔").font(.caption)
+                        }
+                    }
                     if !s.clock_current || s.truncated {Text("时钟证明已过期或结果达到上限。").font(.caption)}
                     if !s.gaps.isEmpty {Text("资料缺口：\(s.gaps.values.reduce(0,+)) 项").font(.caption)}
                     ForEach(s.entry_events.prefix(10),id:\.deal_id) { e in

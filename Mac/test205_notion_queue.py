@@ -75,4 +75,44 @@ class MetadataQueue(unittest.TestCase):
         self.assertEqual(self.api.log,[])
 
 
+    def test_preflight_failure_is_retryable_but_uncertain_append_is_not(self):
+        item=self.sync.enqueue(self.packet)
+        perform=self.sync.transport
+        attempts=[]
+        def transient(method,*args,**kw):
+            attempts.append(method)
+            if len(attempts)==1:raise n.ns.SyncError('synthetic read failed before append')
+            return perform(method,*args,**kw)
+        with patch.object(self.sync,'transport',side_effect=transient):
+            with self.assertRaises(n.ns.SyncError):
+                self.sync.dispatch_queued(item['export_id'],self.packet)
+            self.assertEqual(self.state(),'queued')
+            self.assertEqual(self.sync.dispatch_queued(item['export_id'],self.packet)['state'],'delivered')
+        self.assertEqual(attempts,['GET','GET','PATCH'])
+
+    def test_revoked_by_second_connection_before_enqueue_does_not_claim(self):
+        import contextlib
+        original=self.sync.scoped_key
+        def revoke_after_validation(*args):
+            result=original(*args)
+            with contextlib.closing(sqlite3.connect(self.path)) as operator:
+                another=n.ns.AppendOnly(operator,self.api,lambda:self.grant,lambda:1)
+                another.revoke_local(n.SCOPE)
+            return result
+        with patch.object(self.sync,'scoped_key',side_effect=revoke_after_validation):
+            with self.assertRaisesRegex(n.ns.SyncError,'scope revoked'):
+                self.sync.enqueue(self.packet)
+        self.assertEqual(self.sync.queue_status(n.SCOPE)['items'],[])
+        self.assertEqual(self.api.log,[])
+
+    def test_dedicated_connection_does_not_commit_an_owners_pending_transaction(self):
+        self.c.execute("CREATE TABLE operator_draft(value TEXT)")
+        self.c.execute("INSERT INTO operator_draft VALUES('synthetic uncommitted draft')")
+        with self.assertRaisesRegex(n.ns.SyncError,'dedicated'):
+            n.ns.AppendOnly(self.c,self.api,lambda:self.grant,lambda:1)
+        self.assertTrue(self.c.in_transaction)
+        self.c.rollback()
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM operator_draft").fetchone()[0],0)
+
+
 if __name__=='__main__':unittest.main(verbosity=2)

@@ -31,3 +31,6 @@ Integrated reviews independently examined the CP18 gate/Notion queue and CP19 pr
 ## CP25 research candidate
 
 Release is paused. Verify that the screenshot artifact and signed Mac archive were built on the exact commit. Independent cloud review and tests do not replace a separate, comprehensive CP01–CP25 security/native review.
+
+## CP30 Candidate
+See [the acceptance and rollback manual](CP30-OPERATOR-ACCEPTANCE.md), [the P0–P3 register](CP30-DEFECTS.md), and [the CP01–CP25 feature evidence matrix](CAPABILITY-MATRIX.json). Candidate build uses 0.30.0 (30001) on Apple Silicon/macOS 26+, not a formal 1.0 publication. Current and macOS 15 compatibility are different builds; verify matching SHA and expected skips before making claims. No personal device/account was used.

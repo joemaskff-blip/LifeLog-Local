@@ -12,3 +12,6 @@
 
 ## CP25 handoff
 Use `development/cp21-25-research-engine` exact GitHub HEAD (baseline db4994c); verify that the matching Actions run and each artifact belong to that SHA. Full portable sources, a binary-safe patch and reproducible evidence are in the candidate source ZIP. Start at `docs/dev/CP25-PRODUCT-ACCEPTANCE.md`, `Tools/check_local_acceptance.sh`, and the CP21–25 validation documents. Native CI renders synthetic screenshot files; it is not user-device acceptance. No formal release, main merge, real-account access, automatic deletion or automatic intervention.
+
+## CP30 cloud handoff
+Baseline cp21-25-research-engine @ 7b4f462fefe070b205d45d4c174bd5b0292d7f8f (CI 49499232806). Use exact latest HEAD on `development/cp26-30-final-candidate`; archive SHA and CI are the independent candidate's even when target already has CP25 files. Check the CP30 matrix, P0–P3 register and device acceptance before merging. Deleted, locked, corrected, truncated, uncertain, protocol-only, runner-only and identity-unverified states must remain separate. Data never leaves the vault automatically. No formal merge, release, install or production migration authorized.

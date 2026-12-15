@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 from pathlib import Path
 import json
+import contextlib
 import sqlite3
 import tempfile
 import unittest
@@ -133,7 +134,7 @@ class Statistics(unittest.TestCase):
         path=self.home/'LifeLog.sqlite3'
         self.c.commit()
         before=(path.read_bytes(),path.stat().st_mtime_ns)
-        with sqlite3.connect(path.as_uri()+'?mode=ro',uri=True) as ro:
+        with contextlib.closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as ro:
             ro.row_factory=sqlite3.Row
             ro.execute('PRAGMA query_only=ON')
             response=stats.run(ro,self.home,api,dict(mode='dashboard',**{'from':DAY,'through':DAY}))
@@ -155,7 +156,9 @@ class Statistics(unittest.TestCase):
             self.assertIn('## 未知',r['report']['markdown'])
             self.assertEqual(r['report']['hypotheses'],[])
         weekly=self.ask('report',period='week',anchor=DAY)
-        self.assertEqual(weekly['report']['comparison']['delta_observed_ms'],M)
+        self.assertIsNone(weekly['report']['comparison']['delta_observed_ms'])
+        self.assertEqual(weekly['report']['comparison']['observed_ms'],2*M)
+        self.assertEqual(weekly['report']['comparison']['matched']['matched_days'],1)
         self.assertEqual(weekly['report']['comparison']['range']['from'],'2026-12-07')
         self.ask('refresh')
         self.assertEqual(self.ask('report',period='week',anchor=DAY)['report']['digest'],weekly['report']['digest'])

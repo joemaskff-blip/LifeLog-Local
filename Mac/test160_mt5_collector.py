@@ -1,5 +1,6 @@
 """Wire/receiver and CP06 integration using only synthetic local files."""
 import json
+import contextlib
 import sqlite3
 import tempfile
 import unittest
@@ -70,7 +71,7 @@ class CollectorFixture(unittest.TestCase):
         self.assertEqual(self.take()["accepted"],1)
         self.assertEqual(self.take()["duplicates"],1)
         # Restart from the on-disk ledger, not in-memory UUID or terminal state.
-        with sqlite3.connect(self.state) as restored:
+        with contextlib.closing(sqlite3.connect(self.state)) as restored, restored:
             with patch.object(collector,"parse_chunk",side_effect=AssertionError("unchanged body re-read")):
                 self.assertEqual(collector.receive(restored,self.folder,SOURCE,SYMBOL)["accepted"],0)
         first=self.normalized()

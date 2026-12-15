@@ -23,7 +23,7 @@ ZONE = dt.timezone(dt.timedelta(hours=8))
 ID = re.compile(r"[a-f0-9]{32}\Z")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 CORE = {"title","metric","axis","design","start_day","end_day","direction","min_effect"}
-OPTIONAL = {"category","device","exposure_metric","exposure_threshold","exposure_category","exposure_device"}
+OPTIONAL = {"category","device","exposure_metric","exposure_threshold","exposure_category","exposure_device","protocol_note"}
 CAVEATS = {
     "observational": (
         "Observed differences are descriptive associations, not evidence that one behavior caused another.",
@@ -97,6 +97,7 @@ def plan(value,clock):
                 min_effect=number(value["min_effect"],METRICS[metric],positive=True))
     for key in ("category","device","exposure_category","exposure_device"):
         if value.get(key) is not None:result[key]=label(value[key],80)
+    if value.get("protocol_note") is not None:result["protocol_note"]=label(value["protocol_note"],240)
     exposure=value.get("exposure_metric")
     if axis=="paired" and design=="observational":
         require(isinstance(exposure,str) and exposure in METRICS,"观察配对需要前一天已记录的暴露指标")
@@ -136,7 +137,7 @@ def exists(con):
     return con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='behavioral_studies'").fetchone() is not None
 
 
-def commit(con,value,clock,*,confirmed,randomize=False,random_bit=None):
+def commit(con,value,clock,*,confirmed,randomize=False,random_bit=None,previous=None):
     p=plan(value,clock)
     require(confirmed is True,"需要本人确认自愿登记")
     if p["design"]=="voluntary_randomized":
@@ -146,10 +147,16 @@ def commit(con,value,clock,*,confirmed,randomize=False,random_bit=None):
     pairs=fixed_pairs(p,random_bit or (lambda:secrets.randbits(1)))
     study_id=uuid.uuid4().hex
     sealed=dict(version=POLICY,study_id=study_id,registered_ms=clock,plan=p,pairs=pairs)
-    digest=sha(sealed)
     with con:
         con.execute("BEGIN IMMEDIATE")
         setup(con)
+        if previous is not None:
+            require(isinstance(previous,str) and ID.fullmatch(previous),"修订来源无效")
+            source,_=by_id(con,previous)
+            require(source["registered_ms"]<=clock,"修订不得早于以前的方案")
+            sealed["previous_id"]=previous
+            sealed["previous_sha256"]=source["prereg_sha256"]
+        digest=sha(sealed)
         require(con.execute("SELECT count(*) FROM behavioral_studies").fetchone()[0]<MAX_STUDIES,
                 "已有研究达到上限")
         con.execute("INSERT INTO behavioral_studies VALUES(?,?,?,?)",(study_id,clock,canonical(sealed),digest))
@@ -162,6 +169,9 @@ def unpack(row):
     require(isinstance(sealed,dict) and sealed["version"]==POLICY and sealed["study_id"]==ident
             and sealed["registered_ms"]==registered and sha(sealed)==digest,"登记校验不通过")
     result=dict(study_id=ident,registered_ms=registered,prereg_sha256=digest,**sealed["plan"])
+    if "previous_id" in sealed:
+        result["previous_id"]=sealed["previous_id"]
+        result["previous_sha256"]=sealed["previous_sha256"]
     if result["design"]=="voluntary_randomized":
         result["schedule"]=[dict(baseline_day=a,comparison_day=b) for a,b in sealed["pairs"]]
     return result,sealed["pairs"]
@@ -173,6 +183,56 @@ def list_studies(con):
     return [unpack(row)[0] for row in con.execute(
         "SELECT id,registered,payload,prereg_sha256 FROM behavioral_studies ORDER BY registered DESC,id LIMIT ?",
         (MAX_STUDIES,))]
+
+
+ATTEST_STATES=frozenset(('followed','not_followed','unsure'))
+
+
+def by_id(con,ident):
+    require(isinstance(ident,str) and ID.fullmatch(ident),"研究编号无效")
+    require(exists(con),"尚未登记研究")
+    row=con.execute("SELECT id,registered,payload,prereg_sha256 FROM behavioral_studies WHERE id=?",
+                    (ident,)).fetchone()
+    require(row is not None,"未找到研究")
+    return unpack(row)
+
+
+def adherence(con,study):
+    schedule=study.get("schedule",[])
+    if not schedule:
+        return dict(method="none",recorded=0,latest=[],unreported=None)
+    table=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='behavioral_adherence_v1'").fetchone()
+    rows=[] if not table else con.execute(
+        "SELECT seq,day,recorded_ms,state FROM behavioral_adherence_v1 WHERE study_id=? ORDER BY seq",
+        (study["study_id"],)).fetchall()
+    planned={a["comparison_day"] for a in schedule}
+    known={}
+    for _,key,when,state in rows:
+        require(key in planned and state in ATTEST_STATES and key==now_day(when).isoformat(),"自愿执行记录不完整")
+        known[key]=dict(day=key,recorded_ms=when,state=state)
+    return dict(method="voluntary_self_report_not_verified",recorded=len(known),
+                latest=[known[d] for d in sorted(known)],unreported=len(planned)-len(known))
+
+
+def attest(con,ident,key,state,confirmed,clock):
+    require(confirmed is True,"需本人确认自愿记录")
+    day(key)
+    require(isinstance(state,str) and state in ATTEST_STATES and key==now_day(clock).isoformat(),
+            "只能确认今天的自愿干预安排")
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        study,_=by_id(con,ident)
+        require(any(r["comparison_day"]==key for r in study.get("schedule",[])),"今天不是这一方案的干预日")
+        con.execute("""CREATE TABLE IF NOT EXISTS behavioral_adherence_v1(
+            seq INTEGER PRIMARY KEY, study_id TEXT NOT NULL, day TEXT NOT NULL,
+            recorded_ms INTEGER NOT NULL, state TEXT NOT NULL)""")
+        history=con.execute("SELECT state FROM behavioral_adherence_v1 WHERE study_id=? AND day=? ORDER BY seq DESC LIMIT 21",
+                            (ident,key)).fetchall()
+        if not history or history[0][0]!=state:
+            require(len(history)<20,"当天的修订已达上限")
+            con.execute("INSERT INTO behavioral_adherence_v1(study_id,day,recorded_ms,state) VALUES(?,?,?,?)",
+                        (ident,key,clock,state))
+        return adherence(con,study)
 
 
 def chosen_values(snapshot,metric,first,last):
@@ -333,15 +393,22 @@ def run(con,home,args,payload,api):
         require(set(payload)=={"mode"})
         return dict(studies=list_studies(con))
     if mode=="commit":
-        require({"mode","plan","confirmed"}<=set(payload)<={"mode","plan","confirmed","randomize"})
+        require({"mode","plan","confirmed"}<=set(payload)<={"mode","plan","confirmed","randomize","previous_id"})
         value=payload["plan"]
         require(isinstance(value,dict),"无效研究方案")
         for tag in ("","exposure_"):
             if any(value.get(tag+k) is not None for k in ("category","device")):
                 stats_module().filters({k:value.get(tag+k) for k in ("category","device")})
         summary,_=commit(con,value,api.now(),confirmed=payload["confirmed"],
-                         randomize=payload.get("randomize",False))
+                         randomize=payload.get("randomize",False),previous=payload.get("previous_id"))
         return dict(study=summary)
+    if mode=="attest":
+        require(set(payload)=={"mode","study_id","day","state","confirmed"})
+        return dict(adherence=attest(con,payload["study_id"],payload["day"],payload["state"],payload["confirmed"],api.now()))
+    if mode=="adherence":
+        require(set(payload)=={"mode","study_id"})
+        study,_=by_id(con,payload["study_id"])
+        return dict(adherence=adherence(con,study))
     if mode=="example":
         require(set(payload)=={"mode"})
         return finite_examples()

@@ -274,10 +274,7 @@ class PackageGate:
                 stats=gate.load_worker('statistics')
                 rows=[phase_time(con,api,stats,d) for d in day_list(first,last)]
                 return document(scope,rows)
-            hidden={i for i, in con.execute("SELECT id FROM items WHERE flags<>'' LIMIT 100001")}
-            if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ll_review'").fetchone():
-                hidden.update(i for i, in con.execute("SELECT id FROM ll_review WHERE state<>'' LIMIT 100001"))
-            need(len(hidden)<=100_000)
+            hidden=gate.external_hidden(con)
             for day in day_list(first,last):
                 committed=worker.read_pair(store/'Daily',day,con)
                 status='committed' if committed else 'unavailable'

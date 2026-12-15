@@ -191,10 +191,17 @@ def decode(name,kind,stamp,buf,mtime):
 def nested(p,parent):
     return p==parent or parent in p.parents
 
+RESTORE_STAGING_PREFIX=".LifeLog-Restore-"
+
+def incomplete(home):
+    # A crash can happen between private staging-directory creation and
+    # marker creation. Never interpret even that empty staging name as a vault.
+    return home.name.startswith(RESTORE_STAGING_PREFIX) or os.path.lexists(home/"INCOMPLETE")
+
 @contextlib.contextmanager
 def database(home):
+    if incomplete(home):raise ValueError("恢复未完成，禁止打开")
     home.mkdir(mode=0o700,parents=True,exist_ok=True)
-    if os.path.lexists(home/"INCOMPLETE"):raise ValueError("恢复未完成，禁止打开")
     con=sqlite3.connect(str(home/"LifeLog.sqlite3"),timeout=8)
     con.row_factory=sqlite3.Row
     try:
@@ -938,7 +945,10 @@ def report(con,home,day,q="",all_days=False,offset=0,conflicts=False):
 def duration(t):
     s=t//1000;return f"{s//3600:02}:{(s//60)%60:02}:{s%60:02}"
 def output_dir(home,prefix):
-    parent=home/"Exports";parent.mkdir(exist_ok=True)
+    parent=home/"Exports";parent.mkdir(mode=0o700,exist_ok=True)
+    meta=parent.lstat()
+    if not stat.S_ISDIR(meta.st_mode) or meta.st_uid!=os.getuid():
+        raise ValueError("导出目录不是当前用户的实际目录")
     return Path(tempfile.mkdtemp(prefix=prefix+"-",dir=str(parent)))
 def write_html(folder,day,data,spans,demo=False,trading=None):
     esc=lambda s:html.escape(s,quote=True)
@@ -1072,6 +1082,7 @@ def backup(con,home,parent=None):
     folder=output_dir(parent or home,"Backup")
     (folder/"INCOMPLETE").touch()
     dst=folder/"LifeLog.sqlite3"
+    os.close(os.open(dst,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600))
     with contextlib.closing(sqlite3.connect(str(dst))) as db:
         con.backup(db)
         # Do not export inbox paths or filenames of pending or declined imports.
@@ -1082,6 +1093,7 @@ def backup(con,home,parent=None):
         db.execute("VACUUM")
         items=check_db(db)
         count=snapshot_files(db,home,folder)
+    with dst.open("rb") as f:os.fsync(f.fileno())
     manifest={"format":1,"database":file_digest(dst),"items":items,"objects":count}
     with (folder/"snapshot.json").open("x",encoding="utf8") as f:
         json.dump(manifest,f)
@@ -1090,49 +1102,148 @@ def backup(con,home,parent=None):
     complete(folder)
     return {"output":str(folder),"items":items,"objects":count}
 
-def restore(source,target):
-    # Never open an existing target for writing. Leave failures marked and isolated.
+@contextlib.contextmanager
+def snapshot_member(path, limit=None):
+    # Open only a stable, independent regular snapshot member. Not a link,
+    # device, pipe or SQLite database with replay state beside it.
+    try:
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    except OSError:
+        raise ValueError("备份缺少完整的普通文件") from None
+    with os.fdopen(fd,"rb") as stream:
+        meta=os.fstat(stream.fileno())
+        if (not stat.S_ISREG(meta.st_mode) or meta.st_nlink!=1 or
+                limit is not None and meta.st_size>limit):
+            raise ValueError("备份文件类型或大小异常")
+        start=stable_stat(meta)
+        yield stream
+        if start!=stable_stat(os.fstat(stream.fileno())) or start!=stable_stat(path.lstat()):
+            raise ValueError("备份文件在校验时发生变化")
+
+def publish_directory(parent_fd,staging,target):
+    # Both names are single components of the same retained directory handle.
+    # Do not fall back to an exists()+rename(), which can replace an empty directory.
+    import ctypes
+    try:
+        libc=ctypes.CDLL(None,use_errno=True)
+        if sys.platform=="darwin":
+            rename,flag=libc.renameatx_np,0x00000004  # Darwin RENAME_EXCL
+        elif sys.platform.startswith("linux"):
+            rename,flag=libc.renameat2,1  # Linux RENAME_NOREPLACE
+        else:raise AttributeError()
+    except AttributeError:
+        raise ValueError("当前文件系统无法安全发布恢复目录") from None
+    rename.argtypes=(ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint)
+    rename.restype=ctypes.c_int
+    if rename(parent_fd,os.fsencode(staging),parent_fd,os.fsencode(target),flag):
+        reason=ctypes.get_errno()
+        if reason==errno.EEXIST:raise ValueError("恢复目标必须是全新的目录")
+        if reason in (errno.EINVAL,errno.ENOSYS,errno.ENOTSUP):
+            raise ValueError("当前文件系统无法安全发布恢复目录")
+        raise OSError(reason,"无法发布独立恢复目录")
+
+def remove_restore_staging(parent,folder,identity):
+    # Only remove this invocation's private scratch directory, never a
+    # previous attempt, an original, or a directory substituted at this path.
+    try:
+        current=folder.lstat()
+        if folder.parent==parent and folder.name.startswith(RESTORE_STAGING_PREFIX) and (
+                current.st_dev,current.st_ino)==identity and stat.S_ISDIR(current.st_mode):
+            shutil.rmtree(folder)
+    except OSError:
+        pass  # An interrupted staging name remains permanently ineligible.
+
+def restore(source,target,confirm=lambda:None):
+    # Never create the caller's final name until the complete copy is verified.
     if source.is_symlink() or target.is_symlink():raise ValueError("请选择实际目录")
     source=source.resolve(strict=True)
+    source_stat=source.stat()
     target=target.resolve()
     if nested(target,source) or nested(source,target):raise ValueError("备份和恢复目录须独立")
-    if target.exists():raise ValueError("恢复目标必须是全新的目录")
-    if os.path.lexists(source/"INCOMPLETE"):raise ValueError("备份未完成")
+    if os.path.lexists(target) or incomplete(target):raise ValueError("恢复目标必须是全新的目录")
+    if incomplete(source):raise ValueError("备份未完成")
     original=source/"LifeLog.sqlite3"
-    manifest=source/"snapshot.json"
-    if original.is_symlink() or not original.is_file():raise ValueError("没有有效的备份数据库")
-    if any(os.path.lexists(str(original)+s) for s in ("-wal","-journal","-shm")):
+    companions=("-wal","-journal","-shm")
+    if any(os.path.lexists(str(original)+s) for s in companions):
         raise ValueError("请使用已完成的独立快照")
-    if manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_size>4096:
-        raise ValueError("缺少新版快照清单，请先在原库生成新版备份")
-    info=json.loads(manifest.read_bytes())
-    if not isinstance(info,dict) or info.get("format")!=1:
-        raise ValueError("备份清单格式不支持")
-    target.mkdir(mode=0o700)
-    (target/"INCOMPLETE").touch()
-    sync_dir(target)
-    sync_dir(target.parent)
-    dst=target/"LifeLog.sqlite3"
-    with original.open('rb') as src,dst.open('xb') as out:
-        shutil.copyfileobj(src,out,1<<20)
-        out.flush()
-        os.fsync(out.fileno())
-    if file_digest(dst)!=info.get("database"):raise ValueError("数据库 SHA-256 不符")
-    with contextlib.closing(sqlite3.connect(dst.as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
-        items=check_db(db)
-        count=snapshot_files(db,source,target)
-        if items!=info.get("items") or count!=info.get("objects"):
-            raise ValueError("备份清单数量不符")
-    with contextlib.closing(sqlite3.connect(str(dst))) as db:
-        with db:
-            if db.execute("PRAGMA user_version").fetchone()[0]>=2:
-                db.execute("DELETE FROM scan_cache")
-                db.execute("DELETE FROM audit_job")
-                db.execute("UPDATE objects SET status='ok',detail='',checked=? WHERE status!='format'",(now(),))
-            db.execute("DELETE FROM files")
-        check_db(db)
-        # Preserve previous structural warnings; restoration proves byte equality only.
-    complete(target)
+    with snapshot_member(source/"snapshot.json",4096) as manifest:
+        raw=manifest.read(4097)
+    try:
+        def pairs(rows):
+            result=dict(rows)
+            if len(result)!=len(rows):raise ValueError()
+            return result
+        info=json.loads(raw,object_pairs_hook=pairs)
+        if (len(raw)>4096 or not isinstance(info,dict) or set(info)!={"format","database","items","objects"}
+                or type(info["format"]) is not int or info["format"]!=1
+                or not isinstance(info["database"],str) or not re.fullmatch("[0-9a-f]{64}",info["database"])
+                or any(type(info[k]) is not int or info[k]<0 for k in ("items","objects"))):
+            raise ValueError()
+    except (ValueError,TypeError,RecursionError):
+        raise ValueError("备份清单格式不支持或不完整") from None
+
+    confirm()
+    parent=target.parent
+    fd=os.open(parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    stage=parent/(RESTORE_STAGING_PREFIX+uuid.uuid4().hex)
+    identity=None
+    try:
+        pinned=os.fstat(fd)
+        if pinned.st_uid!=os.getuid() or pinned.st_mode&0o022:
+            raise ValueError("恢复目录须由当前用户独占写入")
+        def same_parent():
+            confirm()
+            meta=parent.lstat()
+            if ((meta.st_dev,meta.st_ino)!=(pinned.st_dev,pinned.st_ino) or not stat.S_ISDIR(meta.st_mode)
+                    or meta.st_uid!=os.getuid() or meta.st_mode&0o022):
+                raise ValueError("恢复目录已变化")
+        same_parent()
+        os.mkdir(stage.name,mode=0o700,dir_fd=fd)
+        meta=os.stat(stage.name,dir_fd=fd,follow_symlinks=False)
+        identity=meta.st_dev,meta.st_ino
+        same_parent()
+        (stage/"INCOMPLETE").touch(exist_ok=False)
+        sync_dir(stage)
+        sync_dir(parent)
+        dst=stage/"LifeLog.sqlite3"
+        with snapshot_member(original) as src, os.fdopen(os.open(dst,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"wb") as out:
+            shutil.copyfileobj(src,out,1<<20)
+            out.flush()
+            os.fsync(out.fileno())
+        if file_digest(dst)!=info["database"]:raise ValueError("数据库 SHA-256 不符")
+        with contextlib.closing(sqlite3.connect(dst.as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
+            items=check_db(db)
+            count=snapshot_files(db,source,stage)
+            if items!=info["items"] or count!=info["objects"]:
+                raise ValueError("备份清单数量不符")
+        with contextlib.closing(sqlite3.connect(str(dst))) as db:
+            with db:
+                if db.execute("PRAGMA user_version").fetchone()[0]>=2:
+                    db.execute("DELETE FROM scan_cache")
+                    db.execute("DELETE FROM audit_job")
+                    db.execute("UPDATE objects SET status='ok',detail='',checked=? WHERE status!='format'",(now(),))
+                db.execute("DELETE FROM files")
+            check_db(db)
+            # Preserve structural warnings; restoration proves byte equality only.
+        with dst.open("rb") as f:os.fsync(f.fileno())
+        end_source=source.lstat()
+        if ((end_source.st_dev,end_source.st_ino)!=(source_stat.st_dev,source_stat.st_ino)
+                or any(os.path.lexists(str(original)+s) for s in companions) or incomplete(source)):
+            raise ValueError("备份在恢复期间不再是独立快照")
+        with snapshot_member(source/"snapshot.json",4096) as manifest:
+            if manifest.read(4097)!=raw:raise ValueError("备份清单在恢复期间发生变化")
+        complete(stage)
+        same_parent()
+        current=os.stat(stage.name,dir_fd=fd,follow_symlinks=False)
+        if (current.st_dev,current.st_ino)!=identity or not stat.S_ISDIR(current.st_mode):
+            raise ValueError("恢复暂存目录已变化")
+        publish_directory(fd,stage.name,target.name)
+        try:os.fsync(fd)
+        except OSError as e:
+            if e.errno not in (errno.EINVAL,errno.ENOTSUP):raise
+    finally:
+        os.close(fd)
+        if identity is not None:remove_restore_staging(parent,stage,identity)
     return dict(output=str(target),items=items,objects=count)
 
 def secret_input():
@@ -1202,7 +1313,7 @@ def sealed(con,home,secret):
 
 def research_worker(name):
     # Fixed internal names only; a request never supplies an import or file path.
-    if name not in ('statistics','research','memory'):raise ValueError("未知统计模块")
+    if name not in ('statistics','research','memory','comparison','period_reports'):raise ValueError("未知统计模块")
     spec=importlib.util.spec_from_file_location('_ll_research_'+name,Path(__file__).with_name(name+'.py'))
     module=importlib.util.module_from_spec(spec)
     sys.modules[spec.name]=module
@@ -1227,10 +1338,10 @@ def research_request(home,args):
     mode=payload.get('mode')
     if not isinstance(mode,str):raise ValueError("本机研究模式异常")
     target=home/'LifeLog.sqlite3'
-    if os.path.lexists(home/'INCOMPLETE') or target.is_symlink() or not target.is_file():
+    if incomplete(home) or target.is_symlink() or not target.is_file():
         raise ValueError("资料库未就绪，无法读取活动统计")
     api=sys.modules[__name__]
-    write=mode in ('refresh','publish') if args.cmd=='statistics' else mode=='commit'
+    write=mode in ('refresh','publish','report_tick','report_retry') if args.cmd=='statistics' else mode in ('commit','attest')
     if write and not args.vault_id:
         raise ValueError("保存研究或派生缓存需要已解锁的加密资料库")
     manager=database(home) if write else contextlib.closing(sqlite3.connect(target.as_uri()+"?mode=ro",uri=True,timeout=2))
@@ -1246,6 +1357,8 @@ def research_request(home,args):
         if args.cmd=='research-study':
             return research_worker('research').run(con,home,args,payload,api)
         module=research_worker('statistics')
+        if mode=='comparison':
+            return research_worker('comparison').dashboard_pair(con,home,api,module,payload)
         if mode=='source':
             ident=payload.get('ref')
             if set(payload)!={'mode','ref'} or not isinstance(ident,str) or len(ident)>100:
@@ -1259,28 +1372,9 @@ def research_request(home,args):
             evidence=research_worker('memory').run(con,home,api,args,{})
             evidence.update(nearby=[],copies=[],url=None)
             return evidence
-        if mode!='publish':
-            return module.run(con,home,api,payload)
-        # Last known local copies only; on-screen reports revalidate source so a
-        # saved historical copy cannot override current corrections/exclusions.
-        if payload.get('period') not in ('day','week','month','quarter','year') or not isinstance(payload.get('anchor'),str):
-            raise ValueError("周期报告发布请求异常")
-        result=module.run(con,home,api,dict(payload,mode='report'))
-        result_range=result["range"]
-        # Only keep the latest scheduled copy per stock period. Keep source,
-        # human-readable text and structured facts in the same encrypted DB.
-        result['quality']={k:v for k,v in result['quality'].items() if k not in ('cache_hits','rows_examined')}
-        encoded=json.dumps(result,sort_keys=True,ensure_ascii=False,separators=(',',':'))
-        if len(encoded.encode())>2_097_152:raise ValueError("周期报告超出自动整理上限")
-        sha=hashlib.sha256(encoded.encode()).hexdigest()
-        con.execute("""CREATE TABLE IF NOT EXISTS ll_period_reports_v1(
-            period TEXT PRIMARY KEY, first TEXT NOT NULL, last TEXT NOT NULL,
-            sha TEXT NOT NULL, payload TEXT NOT NULL)""")
-        current=con.execute("SELECT sha FROM ll_period_reports_v1 WHERE period=?",(payload['period'],)).fetchone()
-        if not current or current[0]!=sha:
-            con.execute("INSERT OR REPLACE INTO ll_period_reports_v1 VALUES(?,?,?,?,?)",
-                        (payload['period'],result_range['from'],result_range['through'],sha,encoded))
-        return dict(rebuilt=not current or current[0]!=sha,sha256=sha,period=payload['period'])
+        if mode in ('publish','report_history','report_read','report_proof','report_tick','report_retry'):
+            return research_worker('period_reports').run(con,module,api,payload)
+        return module.run(con,home,api,payload)
 
 
 def run(args):
@@ -1297,20 +1391,24 @@ def run(args):
         store=vault.checked_target(target,args.cmd,args.vault_id)
         os.environ["SQLITE_TMPDIR"]=str(store)
         os.environ["TMPDIR"]=str(store)
+    def confirm_restore():
+        if args.vault_id:
+            if vault.checked_target(target,args.cmd,args.vault_id)!=store:
+                raise ValueError("加密资料库已锁定或发生变化")
     if args.cmd=="unseal":
         if not args.snapshot:raise ValueError("请选择加密备份")
         image=Path(args.snapshot).expanduser()
         if os.path.lexists(image.parent/"INCOMPLETE"):raise ValueError("加密备份未完成")
         with mounted(image,secret_input()) as source:
-            return restore(source,Path(args.home).expanduser())
+            return restore(source,Path(args.home).expanduser(),confirm_restore)
     if args.cmd=="restore":
         if not args.snapshot:raise ValueError("请选择备份目录")
-        return restore(Path(args.snapshot).expanduser(),Path(args.home).expanduser())
+        return restore(Path(args.snapshot).expanduser(),Path(args.home).expanduser(),confirm_restore)
     home=Path(args.home).expanduser().resolve()
     inbox=Path(args.inbox).expanduser().resolve() if args.inbox else None
     if inbox and (nested(home,inbox) or nested(inbox,home)):raise ValueError("数据库和收件目录不能相互包含")
     if args.cmd=="archive-read":
-        if os.path.lexists(home/"INCOMPLETE"):raise ValueError("资料库恢复未完成")
+        if incomplete(home):raise ValueError("资料库恢复未完成")
         spec=importlib.util.spec_from_file_location("_daily",Path(__file__).with_name("analysis.py"))
         module=importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -1325,7 +1423,7 @@ def run(args):
             # The path view is evidence-only. Bypass database() so a read
             # never creates a vault, migrates the DB, or writes Atlas caches.
             dbpath=home/"LifeLog.sqlite3"
-            if os.path.lexists(home/"INCOMPLETE") or dbpath.is_symlink() or not dbpath.is_file():
+            if incomplete(home) or dbpath.is_symlink() or not dbpath.is_file():
                 raise ValueError("资料库未就绪，无法只读回查")
             with contextlib.closing(sqlite3.connect(dbpath.as_uri()+"?mode=ro",uri=True,timeout=2)) as con:
                 con.row_factory=sqlite3.Row
@@ -1455,6 +1553,10 @@ def main():
     if args.day is None and args.cmd!="analyze":args.day=local(now()).date().isoformat()
     try: print(json.dumps(run(args),ensure_ascii=False))
     except (OSError,ValueError,sqlite3.Error,KeyError) as e:
-        print(str(e),file=sys.stderr);return 1
+        if args.cmd in ("backup","seal","restore","unseal") and isinstance(e,(OSError,sqlite3.Error)):
+            label="恢复" if args.cmd in ("restore","unseal") else "备份"
+            print(label+"失败，请检查磁盘空间、权限和快照完整性",file=sys.stderr)
+        else:print(str(e),file=sys.stderr)
+        return 1
     return 0
 if __name__=="__main__":sys.exit(main())

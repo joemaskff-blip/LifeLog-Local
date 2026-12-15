@@ -1,10 +1,11 @@
 #property strict
-#property version "2.00"
+#property version "2.01"
 #property description "Read-only passive MT5 evidence collector; no trading permissions required."
 input string ProfileAlias="demo";
 input string ScopeBinding="";      // 32 lowercase hex characters, chosen once per account/terminal
 input string CaptureSymbols="";    // explicit comma-separated Market Watch symbols
 input bool CaptureMarket=true;
+input bool CaptureFinancials=false;  // opt-in; LifeLog 0.30.0+ required
 #define STREAMS 8
 #define QUEUE 256
 #define DEALQUEUE 512
@@ -100,6 +101,18 @@ void Backfill()
 }
 bool Price(const double p){return MathIsValidNumber(p) && p>=0.0000000001 && p<1e15;}
 string Maybe(const double p){return Price(p) ? DoubleToString(p,10) : "";}
+bool Money(const double amount){return MathIsValidNumber(amount) && MathAbs(amount)<1e12;}
+bool Currency(const string code)
+{
+   int n=StringLen(code);
+   if(n<2 || n>8) return false;
+   for(int i=0;i<n;i++)
+   {
+      ushort c=StringGetCharacter(code,i);
+      if(!(c>='A' && c<='Z') && !(i>0 && c>='0' && c<='9')) return false;
+   }
+   return true;
+}
 void RecordDeal(const ulong id)
 {
    // Selecting by ticket resets the history list, so this is NOT called
@@ -123,8 +136,24 @@ void RecordDeal(const ulong id)
    {Push(s,BasisGap("deal_fields_unreadable"));return;}
    if(seen<last_market_observation) {Push(s,BasisGap("host_clock_regressed"));return;}
    last_market_observation=seen;
-   Push(s,"D\t"+U64(id)+"\t"+U64(oid)+"\t"+U64(pos)+"\t"+instruments[s]+"\t"+I64(raw)+"\t"+I64(seen)
+   bool saved=Push(s,"D\t"+U64(id)+"\t"+U64(oid)+"\t"+U64(pos)+"\t"+instruments[s]+"\t"+I64(raw)+"\t"+I64(seen)
       +"\t"+(type==DEAL_TYPE_BUY ? "buy" : "sell")+"\t"+entry+"\t"+DoubleToString(v,10)+"\t"+DoubleToString(price,10)+"\t"+cause);
+   if(saved && CaptureFinancials)
+   {
+      string currency=AccountInfoString(ACCOUNT_CURRENCY);
+      double gross=0,commission=0,swap=0,fee=0;
+      if(Currency(currency) && HistoryDealGetDouble(id,DEAL_PROFIT,gross)
+         && HistoryDealGetDouble(id,DEAL_COMMISSION,commission)
+         && HistoryDealGetDouble(id,DEAL_SWAP,swap)
+         && HistoryDealGetDouble(id,DEAL_FEE,fee)
+         && Money(gross) && Money(commission) && Money(swap) && Money(fee))
+      {
+         long financial_seen=Observe();
+         if(financial_seen>=seen)
+            Push(s,"F\t"+U64(id)+"\t"+instruments[s]+"\t"+I64(raw)+"\t"+I64(seen)+"\t"+I64(financial_seen)+"\t"+currency
+                 +"\t"+DoubleToString(gross,8)+"\t"+DoubleToString(commission,8)+"\t"+DoubleToString(swap,8)+"\t"+DoubleToString(fee,8));
+      }
+   }
 }
 bool Frozen()
 {

@@ -17,12 +17,16 @@ struct LLPeriodicReport:Decodable {
     @State private var busy=false
     @State private var error=""
     @State private var generation=UUID()
+    @State private var history=false
+    @State private var query:Data?
+    @State private var digest:String?
     private let periods=[("day","日"),("week","周"),("month","月"),("quarter","季度"),("year","年"),("custom","选定区间")]
     var body:some View {
         VStack(alignment:.leading,spacing:12) {
             HStack {
                 Text("本机周期报告").font(.title2.bold())
                 Spacer()
+                Button("报告历史"){history=true}
                 Button("关闭"){dismiss()}.keyboardShortcut(.cancelAction)
             }
             Picker("报告周期",selection:$period){ForEach(periods,id:\.0){Text($0.1).tag($0.0)}}
@@ -32,12 +36,17 @@ struct LLPeriodicReport:Decodable {
             if !error.isEmpty {Text(error).foregroundStyle(.orange)}
             ScrollView {Text(verbatim:markdown).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)}
             HStack {
-                Button("保存 Markdown…"){save(json:false)}
-                Button("保存结构化 JSON…"){save(json:true)}
-            }.disabled(encoded==nil || busy)
+                Button("重新读取"){load()}.disabled(busy)
+                Button("保存 Markdown…"){save(json:false)}.disabled(encoded==nil || busy)
+                Button("保存结构化 JSON…"){save(json:true)}.disabled(encoded==nil || busy)
+            }
         }.padding(22).frame(width:680,height:530)
          .task(id:period){load()}
-         .onDisappear{generation=UUID(); encoded=nil;markdown=""}
+         .onDisappear{generation=UUID(); encoded=nil;markdown="";query=nil;digest=nil}
+         .onReceive(NotificationCenter.default.publisher(for:.lifeLogVaultDidClose)){_ in
+            generation=UUID();encoded=nil;markdown="";query=nil;digest=nil;dismiss()
+         }
+         .sheet(isPresented:$history){ReportHistoryView()}
     }
     private func load(){
         var payload=ResearchDashboardStore.values(from:first,through:last,category:category,device:device)
@@ -45,7 +54,7 @@ struct LLPeriodicReport:Decodable {
         // Noncustom report ranges are derived from anchor by the worker.
         if period != "custom" {payload.removeValue(forKey:"from");payload.removeValue(forKey:"through")}
         guard let request=try? JSONSerialization.data(withJSONObject:payload) else{return}
-        let ticket=UUID(); generation=ticket;busy=true;error="";markdown="";encoded=nil
+        let ticket=UUID(); generation=ticket;busy=true;error="";markdown="";encoded=nil;query=nil;digest=nil
         let identity=Worker.vaultID
         Worker.queue.async {
             do {
@@ -56,7 +65,7 @@ struct LLPeriodicReport:Decodable {
                     guard Worker.vaultID==identity,(try? Worker.checkStore()) != nil else {
                         busy=false;encoded=nil;markdown="";return
                     }
-                    busy=false;markdown=data.report.markdown;encoded=response
+                    busy=false;markdown=data.report.markdown;encoded=response;query=request;digest=data.report.digest
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -67,13 +76,37 @@ struct LLPeriodicReport:Decodable {
         }
     }
     private func save(json:Bool) {
-        guard (try? Worker.checkStore()) != nil,let encoded else{return}
+        guard !busy,(try? Worker.checkStore()) != nil,let query,let digest else{return}
         let panel=NSSavePanel()
         panel.nameFieldStringValue="LifeLog-Report-"+dayKey(last)+(json ? ".json" : ".md")
         panel.message="这份文件包含所选周期的本机统计及证据索引。请选择你愿意保存的位置。"
-        if panel.runModal() == .OK,let url=panel.url,(try? Worker.checkStore()) != nil {
-            do {try Self.writePrivate(json ? encoded : Data(markdown.utf8),to:url)}
-            catch {self.error="保存失败，原始资料没有改动。"}
+        guard panel.runModal()==.OK,let target=panel.url else{return}
+        let token=UUID();generation=token;busy=true
+        let identity=Worker.vaultID
+        Worker.queue.async {
+            do {
+                let fresh=try Worker.call("statistics",input:query)
+                let result=try JSONDecoder().decode(LLPeriodicReport.self,from:fresh)
+                DispatchQueue.main.async {
+                    guard generation==token else{return}
+                    busy=false
+                    guard Worker.vaultID==identity,(try? Worker.checkStore()) != nil else {
+                        encoded=nil;markdown="";self.digest=nil;return
+                    }
+                    guard result.report.digest==digest else {
+                        encoded=nil;markdown="";self.digest=nil
+                        self.error="来源或可见性发生变化。为安全起见没有写文件，请重新选择报告周期后复核。"
+                        return
+                    }
+                    do {try Self.writePrivate(json ? fresh : Data(result.report.markdown.utf8),to:target)}
+                    catch {self.error="没有写入：请换一个未使用的文件名。原始资料没改动。"}
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard generation==token else{return}
+                    busy=false;self.error="没能重新核对证据，未写文件。"
+                }
+            }
         }
     }
     private static func writePrivate(_ data:Data,to target:URL)throws {
@@ -86,7 +119,9 @@ struct LLPeriodicReport:Decodable {
         try handle.write(contentsOf:data)
         try handle.synchronize()
         try handle.close()
-        guard Darwin.rename(temp.path,target.path)==0 else{throw Failure(message:"无法保存选中的文件")}
+        // Same-directory hard link atomically publishes only a new name.
+        // Never replace an existing file/symlink or a competing writer.
+        guard Darwin.link(temp.path,target.path)==0 else{throw Failure(message:"目标已存在或目录不支持安全保存")}
     }
 
 }
@@ -95,34 +130,27 @@ struct LLPeriodicReport:Decodable {
     static let shared=LocalReportSchedule()
     private var next=Date.distantPast
     private var session:String?
+    private var nextCache=Date.distantPast
     private var active=false
     func step(_ log:Journal){
         let identity=Worker.vaultID
-        if session != identity {session=identity;next = .distantPast}
+        if session != identity {session=identity;next = .distantPast;nextCache = .distantPast}
         guard identity != nil,!log.paused,!log.busy,!Archive.shared.busy,
               log.blockers.isEmpty,MemoryStore.active==0,
               !active,Date()>=next,LifeLogIdleSeconds()>=125,
               !ProcessInfo.processInfo.isLowPowerModeEnabled,
               ProcessInfo.processInfo.thermalState == .nominal else{return}
-        let now=Date(),first=LLStatCalendar.days(now,-13)
-        let start=dayKey(first),end=dayKey(now)
-        // Bounded catch-up; each versioned day refresh is transactional. No inference.
-        let cal=LLStatCalendar.fixed
-        let month=cal.component(.month,from:now)
-        let startMonth=cal.dateInterval(of:.month,for:now)?.start ?? now
-        let quarterStart=cal.date(byAdding:.month,value:-((month-1)%3),to:startMonth) ?? startMonth
-        let starts:[(String,Date)]=[
-            ("day",now),("week",cal.dateInterval(of:.weekOfYear,for:now)?.start ?? now),
-            ("month",startMonth),("quarter",quarterStart),("year",cal.dateInterval(of:.year,for:now)?.start ?? now)
-        ]
-        let days:[String:Any]=["mode":"refresh","from":start,"through":end,"limit":0]
-        let stamps:[[String:Any]]=starts.map { ["mode":"publish","period":$0.0,
-            "anchor":dayKey(LLStatCalendar.days($0.1,-1)),"limit":0,"compare":false] }
-        let requests=[days]+stamps
+        let now=Date()
+        var requests:[[String:Any]]=[["mode":"report_tick"]]
+        if now>=nextCache {
+            let first=LLStatCalendar.days(now,-13)
+            requests.append(["mode":"refresh","from":dayKey(first),"through":dayKey(now),"limit":0])
+            nextCache=now.addingTimeInterval(3600)
+        }
         let encoded=requests.compactMap{try? JSONSerialization.data(withJSONObject:$0)}
         guard encoded.count==requests.count else{return}
         active=true
-        next=now.addingTimeInterval(3600)
+        next=now.addingTimeInterval(120)
         Worker.queue.async {
             do {
                 // Preserve the serial vault command order; stop if the Mac is busy again.
@@ -134,7 +162,7 @@ struct LLPeriodicReport:Decodable {
             } catch {
                 DispatchQueue.main.async {
                     self.active=false
-                    if self.session==identity {self.next=Date().addingTimeInterval(300)}
+                    if self.session==identity {self.next=Date().addingTimeInterval(300);self.nextCache=self.next}
                 }
             }
         }

@@ -40,5 +40,18 @@
     "matrix": "docs/dev/CP25-PRODUCT-ACCEPTANCE.md",
     "formal_release": false,
     "user_device_verified": false
+  },
+  "final_candidate": {
+    "branch": "development/cp26-30-final-candidate",
+    "base_cp25": "7b4f462fefe070b205d45d4c174bd5b0292d7f8f",
+    "bundle_version": "0.30.0",
+    "bundle_build": 30001,
+    "release": false,
+    "real_device_verified": false,
+    "matrix": "docs/dev/CAPABILITY-MATRIX.json",
+    "defects": "docs/dev/CP30-DEFECTS.md",
+    "operator_manual": "docs/dev/CP30-OPERATOR-ACCEPTANCE.md",
+    "model_evidence": "docs/dev/CP27-MODELS.md",
+    "ci": "verify exact branch SHA and run; no 1.0 release"
   }
 }

@@ -72,6 +72,7 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(r['turns'][-1]['sources'][0]['refs'],[e['id']])
         self.request('review',key=e['id'],state='隐藏')
         self.assertFalse(self.request('ask',q='第一条的原文',key=key)['turns'][-1]['sources'])
+ @unittest.skipUnless((a.memory.MODEL/'Embed').is_file(), 'native BGE is optional in portable tests')
  def test_resume_index(self):
     parts=dict(x for n in range(17) for x in a.memory.chunks('测试资料编号%d'%n))
     guard=unittest.mock.Mock(side_effect=[None,InterruptedError()])

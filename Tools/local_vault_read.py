@@ -204,6 +204,15 @@ def check_request(request):
     return token,day,kinds(request['kinds']) if 'kinds' in request else None
 
 
+
+def external_hidden(con):
+    """Strict shared external visibility; stale corrected content stays local."""
+    hidden={i for i, in con.execute("SELECT id FROM items WHERE flags<>'' LIMIT 100001")}
+    if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ll_review'").fetchone():
+        hidden.update(i for i, in con.execute("SELECT id FROM ll_review WHERE state<>'' LIMIT 100001"))
+    require(len(hidden)<=100_000)
+    return hidden
+
 class Gate:
     def __init__(self,control,guard,clock=time.time):
         self.root=fixed_dir(control)
@@ -286,10 +295,7 @@ class Gate:
             require(pair is not None)
             rows=pair[1].get('events')
             require(isinstance(rows,list) and len(rows)<=100_000)
-            hidden={i for i, in con.execute("SELECT id FROM items WHERE flags<>'' LIMIT 100001")}
-            if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ll_review'").fetchone():
-                hidden.update(i for i, in con.execute("SELECT id FROM ll_review WHERE state IN ('隐藏','排除') LIMIT 100001"))
-            require(len(hidden)<=100_000)
+            hidden=external_hidden(con)
             count=Counter()
             for row in rows:
                 k=EVENTS.get(row.get('kind'))
@@ -326,10 +332,7 @@ class Gate:
             require(con.execute('PRAGMA user_version').fetchone()==(3,))
             require(con.execute('PRAGMA journal_mode').fetchone()[0]=='delete')
             con.execute('BEGIN')
-            hidden={i for i, in con.execute("SELECT id FROM items WHERE flags<>'' LIMIT 100001")}
-            if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ll_review'").fetchone():
-                hidden.update(i for i, in con.execute("SELECT id FROM ll_review WHERE state<>'' LIMIT 100001"))
-            require(len(hidden)<=100_000)
+            hidden=external_hidden(con)
             documents={}
             for day in req.days():
                 pair=worker.read_pair(store/'Daily',day,con)

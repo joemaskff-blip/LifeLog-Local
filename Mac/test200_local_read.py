@@ -129,6 +129,23 @@ class LocalReadTest(unittest.TestCase):
         with patch.object(self.gate,'audit',side_effect=lock),self.assertRaises(mod.GateDenied):
             self.query()
 
+    def test_correction_after_audit_withholds_stale_archive_count(self):
+        self.fixture();self.grant()
+        self.assertEqual(self.query()['total'],1)
+        audit=self.gate.audit
+        def correct(result,*args):
+            audit(result,*args)
+            if result=='allowed':
+                with api.database(self.store) as db:
+                    db.execute("""INSERT OR REPLACE INTO ll_review
+                        SELECT id,'纠正','合成修订内容' FROM items
+                        WHERE body='SYNTHETIC-SECRETS-DO-NOT-EXPORT'""")
+        with patch.object(self.gate,'audit',side_effect=correct), self.assertRaises(mod.GateDenied):
+            self.query()
+        self.assertEqual(self.query()['total'],0)
+        for term in ('合成修订内容','SYNTHETIC-SECRETS',TOKEN):
+            self.assertNotIn(term,(self.control/'audit.ndjson').read_text())
+
     def test_rate_lock_and_corrupt_archive(self):
         self.fixture();self.grant()
         self.query()

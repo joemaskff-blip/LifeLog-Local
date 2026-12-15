@@ -169,7 +169,7 @@ def summary(db,profile,clock):
         return dict(source=profile["source"],symbol=profile["symbol"],clock_current=False,
                     truncated=False,observed_deals=0,observed_entries=0,observed_exits=0,observed_reversals=0,
                     total_deals=None,profit=None,win_rate=None,motive=None,entry_events=[],gaps={})
-    data,clipped=refs(db,profile,("deal","gap"),floor,end,4000)
+    data,clipped=refs(db,profile,("deal","finance","gap"),floor,end,4000)
     return dict(observed.activity(data,profile["offset"],floor,end),source=profile["source"],symbol=profile["symbol"],
                 truncated=clipped,clock_current=(end==clock),floor_ms=floor,until_ms=end)
 

@@ -10,7 +10,10 @@ _spec.loader.exec_module(layers)
 _spec=importlib.util.spec_from_file_location('media_evidence', Path(__file__).with_name('media_evidence.py'))
 media_evidence=importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(media_evidence)
-VERSION=4
+_spec=importlib.util.spec_from_file_location('behavior_evidence', Path(__file__).with_name('behavior_evidence.py'))
+behavior_evidence=importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(behavior_evidence)
+VERSION=5
 DAY=86400000
 CAP={"image":64<<20,"voice":512<<20}
 def encode(v):
@@ -163,6 +166,7 @@ def summary(c,home,api,day):
       transitions_within_30s=[dict(device=d,previous=p,following=f,count=n) for (d,p,f),n in switches.most_common()],
       sessions=windows,pairing_issues=usage['issues'],events=items,external_endpoints=outside,media=media,trading=trade)
     data["media_evidence"]=media_evidence.build(data)
+    data["behavior_evidence"]=behavior_evidence.build(data,data["media_evidence"])
     data["outline"]=layers.outline(data)
     return data,details
 
@@ -517,6 +521,15 @@ def connections(rows,api):
     return out
 
 MODEL=Path.home()/'Library/Application Support/LifeLogModels/Qwen3-1.7B-v1'
+def model_generation():
+    # A cache invalidation token, not a supply-chain signature. The installer
+    # verifies the pinned files; metadata catches replacement during normal use.
+    paths=(MODEL/'model.gguf',MODEL/'bin/llama-completion')
+    try:
+        stamps=[(st.st_size,st.st_mtime_ns) for st in map(Path.stat,paths)]
+    except OSError:return None
+    return digest(encode(['qwen3-1.7b-q4km-cp27',stamps]).encode())
+
 def model_ready():
     weights=MODEL/'model.gguf'
     return weights.is_file() and weights.stat().st_size==1282439584 and (MODEL/'bin/llama-completion').is_file()
@@ -554,9 +567,12 @@ def brief_status(root,day):
     err=read_json(root/('Review-'+day+'.error'))
     cache=read_json(root/('Steps-'+day+'.json'))
     key,_,nodes=layers.plan(doc) if doc else ('',{},[])
+    generation=model_generation()
+    if doc:key=review_key(doc,key,generation)
     stale=bool(last and last.get('key')!=key)
+
     bands=doc.get('outline') or (layers.outline(doc) if doc else None)
-    done=sum(layers.hashed(['090.3',f]) in cache for f,_ in nodes)
+    done=sum(layers.stage_key(f,generation) in cache for f,_ in nodes)
     if last and not stale:done=len(nodes)
     return dict(text=last.get('text',''),at=last.get('at',''),ready=model_ready(),
         status=err.get('status',''),stale=stale,outline=bands,parts=[] if stale else last.get('parts',[]),
@@ -624,6 +640,9 @@ def clean_output(raw):
     if not 6<=len(text)<=850 or '<think' in text or '<|' in text or not re.search('[一-龥]',text):raise ValueError('bad output')
     return text
 
+def review_key(doc,plan_key,generation):
+    return layers.hashed(['cp27-review-v1',plan_key,generation,digest(encode(doc).encode())])
+
 class YieldJob(Exception):pass
 def generate(root,day,api,background):
     if day!=dt.date.fromisoformat(day).isoformat():raise ValueError('日期无效')
@@ -635,9 +654,12 @@ def generate(root,day,api,background):
         if not background:save(root,error.name,encode(dict(status='当天暂无可读档案')).encode())
         return
     key,facts,nodes=layers.plan(doc)
+    generation=model_generation()
+    key=review_key(doc,key,generation)
     try:
         if not model_ready():raise FileNotFoundError()
-        if read_json(dest).get('key')!=key:
+        previous=read_json(dest)
+        if previous.get('key')!=key:
             cache=read_json(steps)
             started=time.monotonic()
             calls=0
@@ -648,9 +670,18 @@ def generate(root,day,api,background):
                 return infer(root,data,background)
             def checkpoint(values):
                 save(root,steps.name,encode(values).encode())
-            text,parts,key=layers.compile_day(doc,cache,call,checkpoint)
+            text,parts,_=layers.compile_day(doc,cache,call,checkpoint,generation=generation)
+            if model_generation()!=generation:
+                raise ValueError('model generation changed during review')
+            if review_key(read_day(root,day),layers.plan(doc)[0],generation)!=key:
+                raise ValueError('source archive changed during review')
             out=dict(day=day,key=key,text=text,at=api.string_at(api.now()),parts=parts,
-                     model='Qwen3-1.7B-Q4_K_M',sources=[v for _,ids in nodes for v in ids])
+                     model='Qwen3-1.7B-Q4_K_M',model_generation=generation,review_schema='lifelog.review.v2',
+                     previous_review_key=previous.get('key'),source_archive_sha256=digest((encode(doc)+'\n').encode()),
+                     provenance={'original_observations':'/events','evidence_index':'/behavior_evidence',
+                                 'summary_is_model_inference':True,'not_verified_facts':True,
+                                 'unknown_policy':'Omission is not negative evidence; this text does not replace originals.'},
+                     sources=list(dict.fromkeys(v for _,ids in nodes for v in ids)))
             lines=['# '+day+' · 每日回顾','','本机模型生成，请对照原始记录。','',safe(text)]
             for part in parts:
                 lines+=['','### '+part['title'],'',safe(part['text']),'','来源　'+' '.join(x[:12] for x in part['ids'])]

@@ -32,3 +32,9 @@ Run the exact candidate using `Tools/check_local_acceptance.sh` and `Tests` (roo
 ## CP25 research candidate
 
 See [CP25 product acceptance and performance](CP25-PRODUCT-ACCEPTANCE.md), [statistics validation](../validation/0.23-statistics-periodic.md), [external package](../validation/0.24-external-analysis-package.md), [research](../validation/0.25-behavior-research.md). Exact portable logs are in the candidate evidence ZIP. Cloud metadata performance is not Mac/native or media performance.
+
+## CP30 Candidate
+See [the acceptance and rollback manual](CP30-OPERATOR-ACCEPTANCE.md), [the P0–P3 register](CP30-DEFECTS.md), and [the CP01–CP25 feature evidence matrix](CAPABILITY-MATRIX.json). Candidate build uses 0.30.0 (30001) on Apple Silicon/macOS 26+, not a formal 1.0 publication. Current and macOS 15 compatibility are different builds; verify matching SHA and expected skips before making claims. No personal device/account was used.
+
+### CP30 supplementary model and load evidence
+See [model measurements and limits](CP27-MODELS.md). The five-year synthetic workload has 131,472 items and 262,872 bounded query rows after raising the explicit ceiling to 320,000, with no omitted dates in that fixture; the earlier 240,000 ceiling marked 160 days unknown. Re-run `Tools/bench_cp30_dense.py`; this fixture is augmented metadata, not sustained five-year use. Separate stage verified 64 generated PNGs (5,591,868 bytes) were imported, independently backed up, restored, and still present in the original inbox. The native runner and its screenshots will be reported only after exact candidate CI passes. No physical power/thermal or iPhone claims.

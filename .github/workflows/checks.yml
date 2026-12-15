@@ -11,10 +11,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
       - run: sha256sum --check SHA256SUMS
+      - run: python3 -IB Tools/check_capability_matrix.py
       - run: python3 -I -B -m unittest discover -s Tests -v
       - run: python3 -B Tests/replay.py
       - run: python3 -B Tests/mixed_day.py
@@ -25,7 +26,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
       - run: zsh Start.command --build-only
@@ -38,21 +39,31 @@ jobs:
       run:
         working-directory: Mac
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
       - name: Build, verify signature and run the Swift smoke tests
         run: |
           bash Start.command --build-only
           version=$(plutil -extract CFBundleShortVersionString raw LifeLog.app/Contents/Info.plist)
-          echo "Built LifeLog $version on $(sw_vers -productVersion) $(uname -m)"
+          bundleBuild=$(plutil -extract CFBundleVersion raw LifeLog.app/Contents/Info.plist)
+          echo "Built LifeLog $version ($bundleBuild) on $(sw_vers -productVersion) $(uname -m)"
+          if [[ "$GITHUB_REF" == refs/heads/development/cp26-30-final-candidate ]]; then test "$bundleBuild" = 30001; fi
           test "$version" = "$(cat ../VERSION)"
+          test "$(LifeLog.app/Contents/MacOS/LifeLog --version)" = "$version ($bundleBuild)"
       - name: Test disposable encrypted vault, backup and chat persistence
         run: LifeLog.app/Contents/MacOS/LifeLog --vault-smoke-test
       - name: Run portable integration tests without downloading model weights
-        run: bash ../Tools/check_local_acceptance.sh
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/lifelog-python-acceptance.log"
+          PYTHONWARNINGS=always::ResourceWarning PYTHONTRACEMALLOC=5 bash ../Tools/check_local_acceptance.sh 2>&1 | tee "$log"
+          if grep -Eq 'ResourceWarning: unclosed database|Exception ignored in: <sqlite3.Connection' "$log"; then
+            echo "SQLite connection lifetime regression detected" >&2
+            exit 1
+          fi
       - name: Render synthetic research dashboard in the native app
-        if: github.ref == 'refs/heads/development/cp21-25-research-engine'
+        if: github.ref == 'refs/heads/development/cp21-25-research-engine' || github.ref == 'refs/heads/development/cp26-30-final-candidate'
         run: |
           set -euo pipefail
           imageDir="$RUNNER_TEMP/lifelog-candidate/Dashboard"
@@ -60,7 +71,7 @@ jobs:
           /usr/bin/sips -g pixelWidth -g pixelHeight "$imageDir"/*.png
           (cd "$imageDir" && shasum -a 256 *.png > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
       - name: Package the tested candidate, not a release
-        if: github.ref == 'refs/heads/development/1.0-rc-candidate' || github.ref == 'refs/heads/development/cp15-core-integration' || github.ref == 'refs/heads/development/cp16-20-product-candidate' || github.ref == 'refs/heads/development/cp21-25-research-engine'
+        if: github.ref == 'refs/heads/development/1.0-rc-candidate' || github.ref == 'refs/heads/development/cp15-core-integration' || github.ref == 'refs/heads/development/cp16-20-product-candidate' || github.ref == 'refs/heads/development/cp21-25-research-engine' || github.ref == 'refs/heads/development/cp26-30-final-candidate'
         run: |
           set -euo pipefail
           candidate="$RUNNER_TEMP/lifelog-candidate"
@@ -71,10 +82,10 @@ jobs:
             cd "$candidate"
             shasum -a 256 LifeLog-macOS-arm64-candidate.zip > SHA256SUMS
             shasum -a 256 -c SHA256SUMS
-            printf 'commit=%s\n' "$GITHUB_SHA" > BUILD-INFO.txt
+            printf 'commit=%s\nversion=%s\nbuild=%s\n' "$GITHUB_SHA" "$(cat "$GITHUB_WORKSPACE/VERSION")"               "$(plutil -extract CFBundleVersion raw "$GITHUB_WORKSPACE/Mac/Info.plist")" > BUILD-INFO.txt
           )
       - name: Retain candidate artifact for review
-        if: github.ref == 'refs/heads/development/1.0-rc-candidate' || github.ref == 'refs/heads/development/cp15-core-integration' || github.ref == 'refs/heads/development/cp16-20-product-candidate' || github.ref == 'refs/heads/development/cp21-25-research-engine'
+        if: github.ref == 'refs/heads/development/1.0-rc-candidate' || github.ref == 'refs/heads/development/cp15-core-integration' || github.ref == 'refs/heads/development/cp16-20-product-candidate' || github.ref == 'refs/heads/development/cp21-25-research-engine' || github.ref == 'refs/heads/development/cp26-30-final-candidate'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: LifeLog-macOS-arm64-candidate

@@ -25,3 +25,6 @@ Do not contact a user machine or live vault for this development branch. In a la
 ## CP25 research candidate
 
 CP25 (temporary test vault): confirm dashboard load, date/month/week drill-down, scope filters, unknown/zero, view original after hide, keyboard/light-dark access, idle schedule, cache invalidation and safe Markdown/JSON save; validate locks/revoke and no external transfer. Measure Apple Silicon 16 GB with realistic media, app and model concurrency.
+
+## CP30 Candidate
+See [the acceptance and rollback manual](CP30-OPERATOR-ACCEPTANCE.md), [the P0–P3 register](CP30-DEFECTS.md), and [the CP01–CP25 feature evidence matrix](CAPABILITY-MATRIX.json). Candidate build uses 0.30.0 (30001) on Apple Silicon/macOS 26+, not a formal 1.0 publication. Current and macOS 15 compatibility are different builds; verify matching SHA and expected skips before making claims. No personal device/account was used.

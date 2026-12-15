@@ -759,6 +759,12 @@ final class Launcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var item: NSStatusItem!
     let log = Journal()
     @MainActor static func main() {
+        if CommandLine.arguments.count==2,CommandLine.arguments[1]=="--version" {
+            let info=Bundle.main.infoDictionary ?? [:]
+            let v=info["CFBundleShortVersionString"] as? String ?? "unknown"
+            let build=info["CFBundleVersion"] as? String ?? "unknown"
+            print("\(v) (\(build))");exit(0)
+        }
         if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--render-research-dashboard" {
             do {try Worker.researchSamples(at:CommandLine.arguments[2]);exit(0)}
             catch {fputs(error.localizedDescription+"\n",stderr);exit(1)}
@@ -804,7 +810,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         window.title = "LifeLog"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
-        window.contentView = NSHostingView(rootView:Dashboard(log:log))
+        window.contentView = NSHostingView(rootView:VaultVisibility { Dashboard(log:self.log) })
         window.center()
         item = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
         item.button?.toolTip = "LifeLog"

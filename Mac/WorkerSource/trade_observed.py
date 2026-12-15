@@ -1,5 +1,6 @@
 """Local trade evidence read models; no forecasts, bridge commands or accounts."""
 from collections import Counter, defaultdict
+from decimal import Decimal
 
 try:
     from . import trade_replay
@@ -88,6 +89,7 @@ def _unique_latest(rows,fields):
 def activity(records,offset,floor,cut):
     """Counts only unique present deals with usable clocks; never assumes coverage."""
     observed=defaultdict(list)
+    financial=defaultdict(list)
     gaps=Counter()
     for ref,row in records:
         timing=observation(row,offset,floor,cut)
@@ -98,6 +100,8 @@ def activity(records,offset,floor,cut):
             gaps[row["reason"]]+=1
         elif row["kind"]=="deal":
             observed[row["deal_id"]].append(dict(row,observed_ms=seen,at=actual,refs=[ref]))
+        elif row["kind"]=="finance":
+            financial[(row["deal_id"],actual,row["symbol"],row["deal_seen_upper_ms"])].append(dict(row,observed_ms=seen,at=actual,refs=[ref]))
     deals=[]
     for identity,versions in observed.items():
         chosen=_unique_latest(versions,("order_id","position_id","at","side","entry","volume","price","reason"))
@@ -106,10 +110,29 @@ def activity(records,offset,floor,cut):
         else:
             deals.append(chosen)
     deals.sort(key=lambda row:(-row["at"],row["deal_id"]))
+    totals=defaultdict(lambda:dict(count=0,gross=Decimal(0),commission=Decimal(0),swap=Decimal(0),fee=Decimal(0)))
+    verified=0
+    for row in deals:
+        evidence=financial.get((row["deal_id"],row["at"],row["symbol"],row["observed_ms"]),[])
+        v=_unique_latest(evidence,("currency","gross","commission","swap","fee"))
+        if v is None:
+            if evidence:gaps["ambiguous_deal_economics"]+=1
+            continue
+        verified+=1
+        dst=totals[v["currency"]]
+        dst["count"]+=1
+        for key in ("gross","commission","swap","fee"):dst[key]+=Decimal(v[key])
+    observed_money=[]
+    for currency,amount in sorted(totals.items()):
+        parts=tuple(amount[k] for k in ("gross","commission","swap","fee"))
+        observed_money.append(dict(currency=currency,count=amount["count"],gross=format(parts[0],"f"),
+                                   commission=format(parts[1],"f"),swap=format(parts[2],"f"),fee=format(parts[3],"f"),
+                                   reported_components_subtotal=format(sum(parts),"f")))
     return dict(total_deals=None, observed_deals=len(deals), observed_entries=sum(row["entry"]=="in" for row in deals),
                 observed_exits=sum(row["entry"] in ("out","out_by") for row in deals),
                 observed_reversals=sum(row["entry"]=="inout" for row in deals), gaps=dict(gaps),
                 entry_events=[dict(deal_id=row["deal_id"], at=row["at"], observed_ms=row["observed_ms"],
                                    price=row["price"], side=row["side"],refs=row["refs"])
                               for row in deals if row["entry"]=="in"][:30],
+                observed_money=observed_money,known_money_deals=verified,unknown_money_deals=len(deals)-verified,
                 profit=None, win_rate=None, motive=None)

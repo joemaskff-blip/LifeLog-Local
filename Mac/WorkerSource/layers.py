@@ -81,10 +81,12 @@ def plan(doc):
     sites=[[s['host'][:50],round(s['ms']/60000,1)] for s in doc.get('websites',[])[:4]],
     counts=doc['counts'],links=[v['label']+' '+v['terms'] for v in doc.get('connections',[])[:3]])
  return hashed(['090.3',facts,nodes]),facts,nodes
-def compile_day(doc,cache,call,checkpoint):
+def stage_key(payload,generation=None):
+ return hashed(['cp27-staged-summary-v1',generation,payload])
+def compile_day(doc,cache,call,checkpoint,generation=None):
  key,facts,nodes=plan(doc)
  def summarize(payload):
-    k=hashed(['090.3',payload])
+    k=stage_key(payload,generation)
     if k not in cache:
         cache[k]=call(payload)
         checkpoint(cache)

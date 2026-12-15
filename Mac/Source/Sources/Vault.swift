@@ -24,6 +24,7 @@ extension Worker {
         guard vaultID != nil else {return}
         try call("vault-lock",home:vaultRoot)
         vaultID = nil
+        NotificationCenter.default.post(name:.lifeLogVaultDidClose,object:nil)
     }
     static func askForStore() -> Bool {
         let fm = FileManager.default

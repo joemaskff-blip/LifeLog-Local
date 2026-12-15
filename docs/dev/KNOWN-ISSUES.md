@@ -17,3 +17,6 @@
 ## CP25 research candidate
 
 CP25 does not deploy native Data/Notion or new iPhone access, infer causal effects/full time coverage, or provide complete MT5 lifecycle. CP21 uses fixed UTC+08:00 civil days. CP23 only supplies a subset of planned charts. CP25 studies do not verify intervention adherence, summarize personhood or override past utterances. CP20 model scores remain a distinct synthetic baseline.
+
+## CP30 Candidate
+See [the acceptance and rollback manual](CP30-OPERATOR-ACCEPTANCE.md), [the P0–P3 register](CP30-DEFECTS.md), and [the CP01–CP25 feature evidence matrix](CAPABILITY-MATRIX.json). Candidate build uses 0.30.0 (30001) on Apple Silicon/macOS 26+, not a formal 1.0 publication. Current and macOS 15 compatibility are different builds; verify matching SHA and expected skips before making claims. No personal device/account was used.

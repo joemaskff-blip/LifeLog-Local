@@ -1,6 +1,17 @@
 import AppKit
 import SwiftUI
 
+struct LLObservedPair:Decodable {
+    let status,reason:String
+    let calendar_days,matched_days:Int
+    let observed_delta_ms:Int64?
+}
+struct LLComparison:Decodable {
+    let current:LLStatistics
+    let prior:LLStatistics?
+    let comparison:LLObservedPair?
+}
+
 struct LLStatistics: Decodable {
     struct Domain: Decodable { let from,through,timezone: String }
     struct Coverage: Decodable { let status: String; let days_with_evidence,days_unknown: Int }
@@ -70,6 +81,7 @@ private func statDuration(_ ms:Int64?) -> String {
 @MainActor final class ResearchDashboardStore:ObservableObject {
     @Published private(set) var data:LLStatistics?
     @Published private(set) var prior:LLStatistics?
+    @Published private(set) var comparable:LLObservedPair?
     @Published private(set) var busy=false
     @Published private(set) var notice=""
     @Published var evidence:MemoryRow?
@@ -85,25 +97,27 @@ private func statDuration(_ ms:Int64?) -> String {
         try JSONDecoder().decode(LLStatistics.self,from:Worker.call("statistics",input:JSONSerialization.data(withJSONObject:p)))
     }
     func forget() {
-        generation+=1; task?.cancel();data=nil;prior=nil;evidence=nil;notice="";busy=false
+        generation+=1; task?.cancel();data=nil;prior=nil;comparable=nil;evidence=nil;notice="";busy=false
     }
     func load(_ first:Date,_ last:Date,category:String?,device:String?,compare:Bool) {
         guard dayKey(first)<=dayKey(last) else{forget(); notice="结束日期不能早于开始日期。";return}
         forget()
         let ticket=generation, identity=Worker.vaultID
         let p=Self.values(from:first,through:last,category:category,device:device)
-        let prev=LLStatCalendar.previous(first,last)
-        let q=Self.values(from:prev.0,through:prev.1,category:category,device:device,limit:0)
+        let diff=Self.values(from:first,through:last,category:category,device:device)
+            .merging(["mode":"comparison"]){_,next in next}
         busy=true
         let item=DispatchWorkItem{[weak self] in
             do {
-                let now=try Self.dashboard(p)
-                let previous=compare ? (try? Self.dashboard(q)) : nil
+                let paired: LLComparison? = compare ? (try? JSONDecoder().decode(LLComparison.self,
+                    from:Worker.call("statistics",input:JSONSerialization.data(withJSONObject:diff)))) : nil
+                let now:LLStatistics
+                if let paired {now=paired.current} else {now=try Self.dashboard(p)}
                 DispatchQueue.main.async {
                     guard let self,self.generation==ticket else{return}
                     guard Worker.vaultID==identity,(try? Worker.checkStore()) != nil else{self.forget();return}
-                    self.data=now; self.prior=previous;self.busy=false
-                    if compare && previous==nil {self.notice="上一等长区间不可用；本期统计仍然保留。"}
+                    self.data=now; self.prior=paired?.prior;self.comparable=paired?.comparison; self.busy=false
+                    if compare && paired?.prior==nil {self.notice="上一等长区间不可用；本期统计仍然保留。"}
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -182,7 +196,7 @@ private func statDuration(_ ms:Int64?) -> String {
                 }.buttonStyle(.borderless).foregroundStyle(.tint)
             }
             if let value=store.data {
-                ResearchMetricPanel(value:value,prior:store.prior,fixture:false,choosePeriod:{ start,end in
+                ResearchMetricPanel(value:value,prior:store.prior,fixture:false,comparison:store.comparable,choosePeriod:{ start,end in
                     let f=DateFormatter();f.locale=Locale(identifier:"en_US_POSIX");f.timeZone=china;f.dateFormat="yyyy-MM-dd"
                     if let a=f.date(from:start),let b=f.date(from:end){preset="自定义";first=a;last=b}
                 },chooseCategory:{category=$0},chooseDevice:{device=$0},open:{store.open($0)})
@@ -207,6 +221,7 @@ struct ResearchMetricPanel: View {
     let value:LLStatistics
     let prior:LLStatistics?
     let fixture:Bool
+    var comparison:LLObservedPair?=nil
     var choosePeriod:(String,String)->Void={_,_ in}
     var chooseCategory:(String)->Void={_ in}
     var chooseDevice:(String)->Void={_ in}
@@ -228,7 +243,7 @@ struct ResearchMetricPanel: View {
                 else {groups.append([row])}
             }
         } else if mode=="周" {
-            var f=DateFormatter();f.locale=Locale(identifier:"en_US_POSIX");f.timeZone=china;f.dateFormat="yyyy-MM-dd"
+            let f=DateFormatter();f.locale=Locale(identifier:"en_US_POSIX");f.timeZone=china;f.dateFormat="yyyy-MM-dd"
             var lastWeek:Date?
             for row in rows {
                 let week=f.date(from:row.day).flatMap{ LLStatCalendar.fixed.dateInterval(of:.weekOfYear,for:$0)?.start }
@@ -260,8 +275,16 @@ struct ResearchMetricPanel: View {
                 card("有记录日",String(value.coverage.days_with_evidence),"未知 \(value.coverage.days_unknown) 天")
             }
             if let prior {
-                Text("上一等长区间：\(prior.coverage.status == "unknown" ? "未知" : statDuration(prior.totals.observed_ms)) · 有证据 \(prior.coverage.days_with_evidence) 天。比较前先看覆盖。")
-                    .font(.caption).foregroundStyle(.secondary)
+                VStack(alignment:.leading,spacing:4){
+                    Text("上一等长区间：\(prior.coverage.status == "unknown" ? "未知" : statDuration(prior.totals.observed_ms)) · 有证据 \(prior.coverage.days_with_evidence) 天。")
+                    if let p=comparison {
+                        if let delta=p.observed_delta_ms {
+                            Text("在 \(p.matched_days)/\(p.calendar_days) 个同星期且双方有记录的日期，观测前台差：\(delta<0 ? "−" : "+")\(statDuration(abs(delta)))。不代表实际投入变了。")
+                        } else {
+                            Text("覆盖不足、日期不对齐或统计不完整；不显示变化差值（可配对 \(p.matched_days)/\(p.calendar_days) 天）。")
+                        }
+                    }
+                }.font(.caption).foregroundStyle(.secondary)
             }
             VStack(alignment:.leading,spacing:10) {
                 let buckets=series

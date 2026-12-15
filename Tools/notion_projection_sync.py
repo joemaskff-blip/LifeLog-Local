@@ -43,15 +43,20 @@ def day_string(value):
 
 def init_ledger(c):
     # Contains delivery metadata, never user text, tokens or returned block bodies.
-    c.execute("""CREATE TABLE IF NOT EXISTS notion_exports(
-        export_id TEXT PRIMARY KEY,parent TEXT NOT NULL,scope_id TEXT NOT NULL,
-        state TEXT NOT NULL,block_id TEXT,revoked INTEGER NOT NULL DEFAULT 0)""")
-    c.execute("CREATE TABLE IF NOT EXISTS notion_revoked_scopes(scope_id TEXT PRIMARY KEY)")
-    c.execute("""CREATE TABLE IF NOT EXISTS notion_queue(
-        export_id TEXT PRIMARY KEY, parent TEXT NOT NULL, scope_id TEXT NOT NULL,
-        kind TEXT NOT NULL, day TEXT NOT NULL, selection_id TEXT NOT NULL,
-        approved_hash TEXT NOT NULL, queued_at INTEGER NOT NULL)""")
-    c.commit()
+    # The caller must open a dedicated ledger connection. Initialization must
+    # never commit another component's pending edits to the same connection.
+    if c.in_transaction:
+        raise SyncError("a dedicated idle ledger connection is required")
+    with c:
+        c.execute("BEGIN IMMEDIATE")
+        c.execute("""CREATE TABLE IF NOT EXISTS notion_exports(
+            export_id TEXT PRIMARY KEY,parent TEXT NOT NULL,scope_id TEXT NOT NULL,
+            state TEXT NOT NULL,block_id TEXT,revoked INTEGER NOT NULL DEFAULT 0)""")
+        c.execute("CREATE TABLE IF NOT EXISTS notion_revoked_scopes(scope_id TEXT PRIMARY KEY)")
+        c.execute("""CREATE TABLE IF NOT EXISTS notion_queue(
+            export_id TEXT PRIMARY KEY, parent TEXT NOT NULL, scope_id TEXT NOT NULL,
+            kind TEXT NOT NULL, day TEXT NOT NULL, selection_id TEXT NOT NULL,
+            approved_hash TEXT NOT NULL, queued_at INTEGER NOT NULL)""")
 
 
 class AppendOnly:
@@ -160,9 +165,13 @@ class AppendOnly:
         (parent,scope,_),key=self.scoped_key(kind,day,ident,content_hash)
         with self.c:
             self.c.execute("""INSERT OR IGNORE INTO notion_queue(export_id,parent,scope_id,kind,day,selection_id,approved_hash,queued_at)
-                VALUES(?,?,?,?,?,?,?,?)""",(key,parent,scope,kind,day,ident,content_hash,int(self.clock()*1000)))
+                SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS
+                (SELECT 1 FROM notion_revoked_scopes WHERE scope_id=?)""",
+                (key,parent,scope,kind,day,ident,content_hash,int(self.clock()*1000),scope))
+            if self.c.execute("SELECT 1 FROM notion_revoked_scopes WHERE scope_id=?",(scope,)).fetchone():
+                raise SyncError("scope revoked")
             row=self.c.execute("SELECT parent,scope_id,kind,day,selection_id,approved_hash FROM notion_queue WHERE export_id=?",(key,)).fetchone()
-        if tuple(row)!=(parent,scope,kind,day,ident,content_hash):raise SyncError("queue identity already bound")
+        if not row or tuple(row)!=(parent,scope,kind,day,ident,content_hash):raise SyncError("queue identity already bound")
         return {"export_id":key,"state":"queued"}
 
     def queue_status(self,scope):
@@ -206,8 +215,10 @@ class AppendOnly:
         if row and (row[2] or row[3]!=scope):
             raise SyncError("previous export revoked or owned by another grant")
         if row and row[0]=="sent":
+            check()
             return dict(state="already_delivered",export_id=key,block_id=row[1])
         hits=self.locate(parent,marker,text,check)
+        check()
         if hits:
             if len(hits)!=1 or not hits[0][1] or not row or row[0]!="sending":
                 return dict(state="manual_review",export_id=key)
@@ -222,7 +233,8 @@ class AppendOnly:
         check()
         with self.c:
             claimed=self.c.execute("""INSERT OR IGNORE INTO notion_exports
-                (export_id,parent,scope_id,state) VALUES(?,?,?,'sending')""",(key,parent,scope)).rowcount
+                (export_id,parent,scope_id,state) SELECT ?,?,?,'sending' WHERE NOT EXISTS
+                (SELECT 1 FROM notion_revoked_scopes WHERE scope_id=?)""",(key,parent,scope,scope)).rowcount
         if not claimed:return dict(state="needs_reconciliation",export_id=key)
         try:
             def part(value):return dict(type="text",text=dict(content=value))

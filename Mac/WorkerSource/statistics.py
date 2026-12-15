@@ -6,16 +6,20 @@ spent outside instrumentation. Only explicit refresh mutates derived cache.
 """
 import datetime as dt
 import hashlib
+import importlib.util
+from pathlib import Path
 import json
 import re
 from collections import Counter, defaultdict
 
-VERSION=1
+VERSION=2
 DAY_MS=86_400_000
 MAX_DAYS=3660
 MAX_REFRESH_DAYS=31
 MAX_DAY_ROWS=12000
-MAX_REQUEST_ROWS=240000
+# A bounded expansion keeps a five-year 72-item/day synthetic profile
+# within budget even after counting the adjacency windows for pairing.
+MAX_REQUEST_ROWS=320000
 MAX_EVIDENCE=200
 TIMEZONE='UTC+08:00'
 CATEGORIES=('浏览','沟通','文档','开发','创作','交易软件','影音','随记','录音','截图','通知','分享','采集缺口','未知')
@@ -158,14 +162,14 @@ def build_day(con,api,key,rows,clipped):
                            end_ms=None,refs=[row['id']],time_observed=observed_clock(row),precision=row['precision']))
     grouped=api.sessions(con,key)
     for p in points:
-        if p['kind']=='gap':signals.append(dict(kind='gap',device=p['device'],categories=[]))
+        if p['kind']=='gap':signals.append(dict(kind='gap',device=p['device'],categories=[],refs=p['refs']))
     for window in grouped['sessions']:
         first,last=(source.get(window[x]) for x in ('openID','closeID'))
         if not first or not last or not all(acceptable(x,api) for x in (first,last)):continue
         tags=tuple(dict.fromkeys(first['tags']+last['tags']))
         v,basis=labels('open',window['app'],tags)
         if not all(observed_clock(x) for x in (first,last)):
-            signals.append(dict(kind='unreliable',device=safe_device(window['device']),categories=list(v)))
+            signals.append(dict(kind='unreliable',device=safe_device(window['device']),categories=list(v),refs=[first['id'],last['id']]))
             continue
         refs=[first['id'],last['id']]
         sessions.append(dict(id=':'.join([key,*refs]),day=key,kind='session',device=safe_device(window['device']),
@@ -176,7 +180,7 @@ def build_day(con,api,key,rows,clipped):
     visible={(p['start_ms'],p['app'],p['device']):p for p in points}
     for issue in grouped['issues']:
         p=visible.get((issue['at'],issue['app'],safe_device(issue['device'])))
-        if p:signals.append(dict(kind='pairing_issue',device=p['device'],categories=p['categories']))
+        if p:signals.append(dict(kind='pairing_issue',device=p['device'],categories=p['categories'],refs=p['refs']))
     return dict(day=key,sessions=sessions,points=points,signals=signals,truncated=False)
 
 
@@ -218,7 +222,7 @@ def dimension_add(bank, name,api,sessions,points,bases=None):
     item['bases'].update(bases or set())
 
 
-def span(con,api,first,last,category,device,limit,write=False):
+def span(con,api,first,last,category,device,limit,write=False,provenance=None):
     cache=table_exists(con,'ll_stats_days')
     days=[];cats={};devs={};samples=[];refs=set()
     seen_ms=event_count=anomalies=unreliable=gaps=used=hits=total_samples=0
@@ -254,6 +258,8 @@ def span(con,api,first,last,category,device,limit,write=False):
         status='observed' if ms is not None else 'partial' if pts or signals else 'unknown'
         if signals and status=='observed':status='partial'
         days.append(dict(day=key,observed_ms=ms,events=len(pts),status=status))
+        if provenance is not None:
+            provenance(key,ss,pts,signals)
         sgroups=defaultdict(list);pgroups=defaultdict(list)
         sdev=defaultdict(list);pdev=defaultdict(list)
         for e in ss:
@@ -309,6 +315,12 @@ def metric_label(value):
     return '未知' if value is None else f'{value/60000:.2f} 分钟'
 
 
+def coverage_comparison(current,prior):
+    spec=importlib.util.spec_from_file_location('_ll_stats_coverage_comparison',Path(__file__).resolve().with_name('comparison.py'))
+    comparison=importlib.util.module_from_spec(spec);spec.loader.exec_module(comparison)
+    return comparison.compare(current,prior)
+
+
 def report(con,api,data,period,first,last,category,device,compare):
     total=data['totals']
     coverage=data['coverage']
@@ -332,10 +344,11 @@ def report(con,api,data,period,first,last,category,device,compare):
         p,q=previous_period(period,first,last)
         if p.year>=1970:
             prev=span(con,api,p,q,category,device,0)
-            prior=prev['totals']['observed_ms'];now=total['observed_ms']
-            diff=now-prior if now is not None and prior is not None and not (prev['truncated'] or data['truncated']) else None
-            comparison=dict(range=prev['range'],observed_ms=prior,delta_observed_ms=diff,
-                            status=prev['coverage']['status'],basis='only_observed_foreground_union_not_completeness')
+            prior=prev['totals']['observed_ms']
+            matched=coverage_comparison(data,prev)
+            comparison=dict(range=prev['range'],observed_ms=prior,delta_observed_ms=matched['observed_delta_ms'],
+                            status=prev['coverage']['status'],basis='only_observed_foreground_union_not_completeness',
+                            matched=matched)
     lines=[f"# LifeLog {period}报告",f"{first} 至 {last} · {TIMEZONE}（固定，不按 DST 自动变更）",'',
            '## 实际观测','- 前台区间并集：'+metric_label(total['observed_ms']),
            f"- 可用记录：{total['events']}；有证据的天数：{coverage['days_with_evidence']}。",
@@ -348,7 +361,8 @@ def report(con,api,data,period,first,last,category,device,compare):
         text=comparison['range']
         lines+=['','## 上一期（只比较可观测部分）',
                 f"- {text['from']} 至 {text['through']}：{metric_label(comparison['observed_ms'])}。",
-                '- 已观测并集差：'+metric_label(comparison['delta_observed_ms'])+'。']
+                '- 匹配星期、双方有可靠观测的日期：'+str(comparison['matched']['matched_days'])+'/'+str(comparison['matched']['calendar_days'])+'。',
+                '- 可比较的已观测并集差（不等于行为变化）：'+metric_label(comparison['delta_observed_ms'])+'。']
     lines.extend(['','所列来源是有上限的回查示例，不是对聚合计算输入的完整清单。'])
     # Hash canonical report values, excluding warm/cold cache diagnostics.
     item=dict(facts=facts,hypotheses=[],unknown=unknown,comparison=comparison,markdown='\n'.join(lines)+'\n')
