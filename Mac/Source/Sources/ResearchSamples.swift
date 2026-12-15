@@ -91,9 +91,22 @@ extension Worker {
                         title:"周期报告",at:dest.appendingPathComponent("Report-Light.png"),dark:false)
         try sampleImage(RuntimeStatusPanel(report:nil),title:"运行状态",at:dest.appendingPathComponent("Runtime-Dark.png"),dark:true,width:820,height:600)
         let chatRequest=["atlas":"1","mode":"ask","key":"","state":"","q":"2026-12-01 我做了什么？请提供原始证据。"]
-        let chat=try JSONDecoder().decode(AtlasData.self,from:call("memory",input:JSONSerialization.data(withJSONObject:chatRequest)))
-        guard let turn=chat.turns.last,turn.answer.contains("32.0 分钟"),!turn.sources.isEmpty
-            else{throw Failure(message:"原生问答合成入口未产生精确的 32 分钟与原始证据")}
+        let chatBytes=try call("memory",input:JSONSerialization.data(withJSONObject:chatRequest))
+        let chat=try JSONDecoder().decode(AtlasData.self,from:chatBytes)
+        struct MeasuredChat:Decodable {
+            struct Reply:Decodable {
+                struct Claim:Decodable {struct Raw:Decodable {let observed_ms:Int64?}
+                    let metric:Raw?;let refs:[String]
+                }
+                let sources:[Claim]
+            }
+            let turns:[Reply]
+        }
+        let measured=try JSONDecoder().decode(MeasuredChat.self,from:chatBytes)
+        guard let turn=chat.turns.last,
+              turn.answer.contains(ActivityDurationText.format(1_920_000)),
+              measured.turns.last?.sources.contains(where:{$0.metric?.observed_ms==1_920_000 && !$0.refs.isEmpty})==true
+            else{throw Failure(message:"原生问答未同时产生自然格式、精确毫秒与原始证据")}
         struct PageFixture:Decodable {let status:String;let refs:[Ref];let has_more:Bool;struct Ref:Decodable {let id:String}}
         if let tid=turn.turn_id,let claim=turn.sources.firstIndex(where:{$0.proof?.status=="complete"}) {
             let request:[String:Any]=["atlas":"1","mode":"chat_proof","key":chat.key,"turn":tid,

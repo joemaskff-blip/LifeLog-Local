@@ -12,6 +12,11 @@ import json
 import re
 from collections import Counter, defaultdict
 
+_display_spec=importlib.util.spec_from_file_location('_ll_stat_activity_display',
+    Path(__file__).resolve().with_name('activity_display.py'))
+_display=importlib.util.module_from_spec(_display_spec)
+_display_spec.loader.exec_module(_display)
+
 VERSION=3
 DAY_MS=86_400_000
 MAX_DAYS=3660
@@ -431,7 +436,7 @@ def reference_ids(records,subset=None):
 
 
 def metric_label(value):
-    return '未知' if value is None else f'{value/60000:.2f} 分钟'
+    return _display.duration_cn(value)
 
 
 def coverage_comparison(current,prior,period):
