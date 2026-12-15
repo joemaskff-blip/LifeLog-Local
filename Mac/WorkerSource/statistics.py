@@ -315,13 +315,13 @@ def metric_label(value):
     return '未知' if value is None else f'{value/60000:.2f} 分钟'
 
 
-def coverage_comparison(current,prior):
+def coverage_comparison(current,prior,period):
     spec=importlib.util.spec_from_file_location('_ll_stats_coverage_comparison',Path(__file__).resolve().with_name('comparison.py'))
     comparison=importlib.util.module_from_spec(spec);spec.loader.exec_module(comparison)
-    return comparison.compare(current,prior)
+    return comparison.compare(current,prior,period)
 
 
-def report(con,api,data,period,first,last,category,device,compare):
+def report(con,api,data,period,first,last,category,device,compare,previous=None):
     total=data['totals']
     coverage=data['coverage']
     sample=data['evidence']
@@ -343,9 +343,9 @@ def report(con,api,data,period,first,last,category,device,compare):
     if compare:
         p,q=previous_period(period,first,last)
         if p.year>=1970:
-            prev=span(con,api,p,q,category,device,0)
+            prev=previous if previous is not None else span(con,api,p,q,category,device,0)
             prior=prev['totals']['observed_ms']
-            matched=coverage_comparison(data,prev)
+            matched=coverage_comparison(data,prev,period)
             comparison=dict(range=prev['range'],observed_ms=prior,delta_observed_ms=matched['observed_delta_ms'],
                             status=prev['coverage']['status'],basis='only_observed_foreground_union_not_completeness',
                             matched=matched)
@@ -359,10 +359,20 @@ def report(con,api,data,period,first,last,category,device,compare):
         lines.append('- '+item['label']+('：'+str(item['value']) if item['value'] is not None else '')+'。')
     if comparison:
         text=comparison['range']
-        lines+=['','## 上一期（只比较可观测部分）',
-                f"- {text['from']} 至 {text['through']}：{metric_label(comparison['observed_ms'])}。",
+        desc=comparison['matched']['description']
+        lines+=['','## 同类周期描述（不是行为变化或因果关系）',
+                f"上一期：{text['from']} 至 {text['through']}。"]
+        for label,key in [('本期','current'),('上期','prior')]:
+            cell=desc[key]
+            lines.append(f"- {label}已观测：{metric_label(cell['observed_ms'])}；有效观测 {cell['valid_days']}/{cell['calendar_days']} 天，"
+                         f"部分 {cell['partial_days']} 天，缺失 {cell['missing_days']} 天。")
+        overlap=desc['ordinal_coverage']
+        lines.append(f"- 两段对应第 N 天均有有效观测：{overlap['observed_on_both']}/{overlap['positions']} 个位置（仅表示覆盖，不比较差值）。")
+        if desc['current']['truncated'] or desc['prior']['truncated']:
+            lines.append('- 扫描达到资源上限；上述已观测总量仅包括已扫描部分。')
+        lines+=['','## 严格匹配比较（只比较可观测部分）',
                 '- 匹配星期、双方有可靠观测的日期：'+str(comparison['matched']['matched_days'])+'/'+str(comparison['matched']['calendar_days'])+'。',
-                '- 可比较的已观测并集差（不等于行为变化）：'+metric_label(comparison['delta_observed_ms'])+'。']
+                '- 可比较的已观测并集差：'+metric_label(comparison['delta_observed_ms'])+'。']
     lines.extend(['','所列来源是有上限的回查示例，不是对聚合计算输入的完整清单。'])
     # Hash canonical report values, excluding warm/cold cache diagnostics.
     item=dict(facts=facts,hypotheses=[],unknown=unknown,comparison=comparison,markdown='\n'.join(lines)+'\n')

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import uuid
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 IMAGE="LifeLog.sparsebundle"
 MOUNT="Unlocked"
@@ -59,14 +60,26 @@ def lock(root,disk):
         raise ValueError("加密卷仍在使用。请先关闭原件、预览和占用资料库的窗口，再重试退出。") from exc
     if mounted_here(root):raise ValueError("加密卷尚未推出")
 
-def require_encrypted(image):
-    # Fail closed if a plain image was substituted at the previous path.
-    result=subprocess.run(["/usr/bin/hdiutil","isencrypted","-plist",str(image)],
-        stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+def require_encrypted(image,*,creating=False):
+    # Do not print paths, raw plist, stderr or credentials. A diagnostic
+    # category is not a permission: only a verified boolean true is accepted.
+    phase="创建后" if creating else "重新打开前"
+    def denied(reason):
+        return ValueError(f"无法确认镜像已加密，已停止打开（{phase}：{reason}）")
+    try:
+        result=subprocess.run(["/usr/bin/hdiutil","isencrypted","-plist",str(image)],
+            stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+    except OSError:
+        raise denied("无法启动系统加密检查") from None
+    if result.returncode:
+        raise denied("系统加密检查未成功") from None
     try:info=plistlib.loads(result.stdout)
-    except (ValueError,plistlib.InvalidFileException):info={}
-    if result.returncode or not isinstance(info,dict) or info.get("encrypted") is not True:
-        raise ValueError("无法确认镜像已加密，已停止打开")
+    except (ValueError,TypeError,OverflowError,RecursionError,plistlib.InvalidFileException,ExpatError):
+        raise denied("系统加密检查返回无效数据") from None
+    if not isinstance(info,dict) or type(info.get("encrypted")) is not bool:
+        raise denied("系统未返回有效的加密状态") from None
+    if info["encrypted"] is not True:
+        raise denied("系统报告镜像未加密") from None
 
 def unlock(root,create,secret,disk):
     if sys.platform!="darwin":raise ValueError("加密资料库需要 macOS")
@@ -88,7 +101,7 @@ def unlock(root,create,secret,disk):
         disk(["create","-type","SPARSEBUNDLE","-size","32g","-fs","APFS",
               "-volname","LifeLog Private","-encryption","AES-256","-stdinpass",str(image)],secret)
     if not image.is_dir():raise ValueError("没有找到加密资料库，请恢复原有镜像")
-    require_encrypted(image)
+    require_encrypted(image,creating=create)
     mount.mkdir(mode=0o500,exist_ok=True)
     if any(mount.iterdir()):raise ValueError("挂载目录非空，已停止操作")
     mount.chmod(0o500)

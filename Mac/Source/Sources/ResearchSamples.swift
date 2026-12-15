@@ -43,6 +43,21 @@ extension Worker {
         guard let compare=paired.comparison,compare.matched_days==6,compare.observed_delta_ms==1_800_000 else {
             throw Failure(message:"合成覆盖匹配比较与预期不符")
         }
+        guard let descriptive=compare.description,
+              descriptive.current.observed_ms==21_480_000,
+              descriptive.current.missing_days==1,
+              descriptive.prior.observed_ms==19_680_000,
+              descriptive.comparable.matched_days==6 else {
+            throw Failure(message:"合成描述性比较的观测数值或覆盖不符")
+        }
+        let dailyCompareRequest=ResearchDashboardStore.values(from:first,through:first,category:nil,device:nil)
+            .merging(["mode":"comparison"]){_,next in next}
+        let dailyCompare=try JSONDecoder().decode(LLComparison.self,from:call("statistics",input:JSONSerialization.data(withJSONObject:dailyCompareRequest)))
+        guard dailyCompare.comparison?.description?.period=="day",
+              dailyCompare.comparison?.description?.current.observed_ms==1_920_000,
+              dailyCompare.comparison?.observed_delta_ms==nil else {
+            throw Failure(message:"只应显示单日描述性比较，不应产生单日严格差值")
+        }
         let p=["mode":"source","ref":ref]
         _=try JSONDecoder().decode(MemoryRow.self,from:call("statistics",input:JSONSerialization.data(withJSONObject:p)))
         let day=try ResearchDashboardStore.dashboard(ResearchDashboardStore.values(from:first,through:first,category:nil,device:nil))

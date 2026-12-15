@@ -506,6 +506,251 @@
       "known_defect": "Adherence, psychological state and causality not inferred; no automatic intervention.",
       "device_acceptance": "Adherence, psychological state and causality not inferred; no automatic intervention.",
       "device_verified": false
+    },
+    {
+      "stage": "CP26",
+      "goal": "Source-linked independent audit and operator acceptance",
+      "source": [
+        "Tools/check_capability_matrix.py"
+      ],
+      "tests": [
+        "Tools/check_capability_matrix.py"
+      ],
+      "status": "implemented",
+      "execution_chain": "Source-linked independent audit and operator acceptance",
+      "input_output": "isolated fixture → local result; no private data",
+      "persistence": "private encrypted vault or CI artifact as applicable",
+      "device_verified": false,
+      "test_status": "linked test entry, not a green assertion",
+      "ci": "exact candidate CI receipt for built HEAD",
+      "known_defect": "Reviewed in source; no device was used.",
+      "device_acceptance": "Reviewed in source; no device was used."
+    },
+    {
+      "stage": "CP27",
+      "goal": "Grounded archive and offline BGE/Qwen evaluation",
+      "source": [
+        "Mac/WorkerSource/analysis.py"
+      ],
+      "tests": [
+        "Mac/test270_grounded_archive.py"
+      ],
+      "status": "partial",
+      "execution_chain": "Grounded archive and offline BGE/Qwen evaluation",
+      "input_output": "isolated fixture → local result; no private data",
+      "persistence": "private encrypted vault or CI artifact as applicable",
+      "device_verified": false,
+      "test_status": "linked test entry, not a green assertion",
+      "ci": "exact candidate CI receipt for built HEAD",
+      "known_defect": "Held-out precision below 85%; Mac resources, real OCR and voice remain unverified.",
+      "device_acceptance": "Held-out precision below 85%; Mac resources, real OCR and voice remain unverified."
+    },
+    {
+      "stage": "CP28",
+      "goal": "Versioned reports, scoped evidence and descriptive comparison",
+      "source": [
+        "Mac/WorkerSource/period_reports.py"
+      ],
+      "tests": [
+        "Mac/test226_period_reports.py"
+      ],
+      "status": "partial",
+      "execution_chain": "Versioned reports, scoped evidence and descriptive comparison",
+      "input_output": "isolated fixture → local result; no private data",
+      "persistence": "private encrypted vault or CI artifact as applicable",
+      "device_verified": false,
+      "test_status": "linked test entry, not a green assertion",
+      "ci": "exact candidate CI receipt for built HEAD",
+      "known_defect": "Real unattended schedule, report export and UI revocation require a physical test.",
+      "device_acceptance": "Real unattended schedule, report export and UI revocation require a physical test."
+    },
+    {
+      "stage": "CP29",
+      "goal": "Isolated recovery, report revisions and dense synthetic check",
+      "source": [
+        "Tools/verify_synthetic_restore.py"
+      ],
+      "tests": [
+        "Mac/test290_restore_product_state.py"
+      ],
+      "status": "implemented",
+      "execution_chain": "Isolated recovery, report revisions and dense synthetic check",
+      "input_output": "isolated fixture → local result; no private data",
+      "persistence": "private encrypted vault or CI artifact as applicable",
+      "device_verified": false,
+      "test_status": "linked test entry, not a green assertion",
+      "ci": "exact candidate CI receipt for built HEAD",
+      "known_defect": "Physical sleep and restore under low disk space remain unverified.",
+      "device_acceptance": "Physical sleep and restore under low disk space remain unverified."
+    },
+    {
+      "stage": "CP30",
+      "goal": "Native candidate identity, signed build and screenshots",
+      "source": [
+        ".github/workflows/checks.yml"
+      ],
+      "tests": [
+        "Mac/Source/Sources/Smoke.swift"
+      ],
+      "status": "partial",
+      "execution_chain": "Native candidate identity, signed build and screenshots",
+      "input_output": "isolated fixture → local result; no private data",
+      "persistence": "private encrypted vault or CI artifact as applicable",
+      "device_verified": false,
+      "test_status": "linked test entry, not a green assertion",
+      "ci": "exact candidate CI receipt for built HEAD",
+      "known_defect": "GitHub macOS runner is not a physical device; ad-hoc signed, not notarized.",
+      "device_acceptance": "GitHub macOS runner is not a physical device; ad-hoc signed, not notarized."
+    },
+    {
+      "stage": "CP30-R1",
+      "goal": "Finite report, privacy and build review",
+      "source": [
+        "Mac/Source/Sources/ReportHistory.swift"
+      ],
+      "tests": [
+        "Tools/check_capability_matrix.py"
+      ],
+      "status": "partial",
+      "execution_chain": "Finite report, privacy and build review",
+      "input_output": "isolated fixture → local result; no private data",
+      "persistence": "private encrypted vault or CI artifact as applicable",
+      "device_verified": false,
+      "test_status": "linked test entry, not a green assertion",
+      "ci": "exact candidate CI receipt for built HEAD",
+      "known_defect": "See CP30-R1-ACCEPTANCE; exact CI/installation evidence emitted only for its own SHA.",
+      "device_acceptance": "See CP30-R1-ACCEPTANCE; exact CI/installation evidence emitted only for its own SHA."
+    }
+  ],
+  "candidate_evidence": "CI builds bind each row to GITHUB_SHA and Actions URL in CAPABILITY-EVIDENCE.json; confirm all actual job conclusions separately.",
+  "r1_capabilities": [
+    {
+      "capability": "R1-01",
+      "goal": "Encryption smoke, candidate provenance and signatures",
+      "status": "partial",
+      "source": [
+        "Core/vault.py",
+        "Mac/WorkerSource/vault.py",
+        ".github/workflows/checks.yml"
+      ],
+      "tests": [
+        "Tests/test_vault_diagnostics.py",
+        "Mac/Source/Sources/Smoke.swift"
+      ],
+      "device_acceptance": "Exact native CI plus isolated physical unlock/backup/restore.",
+      "device_verified": false,
+      "ci": "exact candidate receipt; pending absent evidence"
+    },
+    {
+      "capability": "R1-02",
+      "goal": "Live research visibility and queued export revocation",
+      "status": "partial",
+      "source": [
+        "Mac/WorkerSource/lifelog.py",
+        "Mac/Source/Sources/ReportHistory.swift",
+        "Mac/Source/Sources/ResearchReports.swift",
+        "Mac/WorkerSource/research_visibility.py",
+        "Mac/Source/Sources/ResearchPrivacy.swift"
+      ],
+      "tests": [
+        "Mac/test301_research_visibility.py",
+        "Mac/Source/Sources/ResearchPrivacySmoke.swift"
+      ],
+      "device_acceptance": "Exercise open evidence and save-panel races during lock, switch, hide, correction and sleep.",
+      "device_verified": false,
+      "ci": "exact candidate receipt; pending absent evidence"
+    },
+    {
+      "capability": "R1-03",
+      "goal": "Strict aligned comparison and descriptive calendar periods",
+      "status": "partial",
+      "source": [
+        "Mac/WorkerSource/comparison.py",
+        "Mac/Source/Sources/ResearchComparisonDescription.swift"
+      ],
+      "tests": [
+        "Mac/test280_cp30_comparison.py",
+        "Mac/Source/Sources/ResearchSamples.swift"
+      ],
+      "device_acceptance": "Check both formats and calendar boundaries in a running app.",
+      "device_verified": false,
+      "ci": "exact candidate receipt; pending absent evidence"
+    },
+    {
+      "capability": "R1-04",
+      "goal": "Dense period limits and historical job fairness",
+      "status": "partial",
+      "source": [
+        "Mac/WorkerSource/period_reports.py"
+      ],
+      "tests": [
+        "Mac/test226_period_reports.py",
+        "Mac/test301_comparison_report_limits.py",
+        "Tools/bench_cp30_r1_reports.py"
+      ],
+      "device_acceptance": "Exercise partial results, archive indexing, backlog, retry, idle resources after installing.",
+      "device_verified": false,
+      "ci": "exact candidate receipt; pending absent evidence"
+    },
+    {
+      "capability": "R1-05",
+      "goal": "Source map, per-commit review evidence and native screenshots",
+      "status": "partial",
+      "source": [
+        "docs/dev/CP30-R1-ACCEPTANCE.md",
+        ".github/workflows/checks.yml"
+      ],
+      "tests": [
+        "Tools/check_capability_matrix.py",
+        "Mac/Source/Sources/ResearchSamples.swift"
+      ],
+      "device_acceptance": "Verify three build results, signatures, hashes, then run separate hardware acceptance.",
+      "device_verified": false,
+      "ci": "exact candidate receipt; pending absent evidence"
+    }
+  ],
+  "known_unimplemented": [
+    {
+      "capability": "AI high-fidelity period reports",
+      "status": "not_implemented",
+      "current_boundary": "deterministic period reports and evidence only",
+      "device_verified": false
+    },
+    {
+      "capability": "Real behavioral purpose detection",
+      "status": "not_implemented",
+      "current_boundary": "observed foreground only; purpose unknown absent confirmed evidence",
+      "device_verified": false
+    },
+    {
+      "capability": "Long-horizon evolution of thoughts",
+      "status": "not_implemented",
+      "current_boundary": "evidence retrieval and dated human observations only",
+      "device_verified": false
+    },
+    {
+      "capability": "ChatGPT Data native connection",
+      "status": "not_implemented",
+      "current_boundary": "local export/guarded query only; no live connection",
+      "device_verified": false
+    },
+    {
+      "capability": "Private iPhone remote query",
+      "status": "not_implemented",
+      "current_boundary": "no verified external deployment or iPhone connection",
+      "device_verified": false
+    },
+    {
+      "capability": "Full unattended Notion sync",
+      "status": "not_implemented",
+      "current_boundary": "projection/isolated test only, no live account",
+      "device_verified": false
+    },
+    {
+      "capability": "Complete MT5 lifecycle",
+      "status": "not_implemented",
+      "current_boundary": "passive partial observations; no live account or order execution",
+      "device_verified": false
     }
   ]
 }

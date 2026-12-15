@@ -20,6 +20,7 @@ struct LLPeriodicReport:Decodable {
     @State private var history=false
     @State private var query:Data?
     @State private var digest:String?
+    @State private var privacy:String?
     private let periods=[("day","日"),("week","周"),("month","月"),("quarter","季度"),("year","年"),("custom","选定区间")]
     var body:some View {
         VStack(alignment:.leading,spacing:12) {
@@ -42,11 +43,13 @@ struct LLPeriodicReport:Decodable {
             }
         }.padding(22).frame(width:680,height:530)
          .task(id:period){load()}
-         .onDisappear{generation=UUID(); encoded=nil;markdown="";query=nil;digest=nil}
-         .onReceive(NotificationCenter.default.publisher(for:.lifeLogVaultDidClose)){_ in
-            generation=UUID();encoded=nil;markdown="";query=nil;digest=nil;dismiss()
-         }
+         .onDisappear{forget()}
+         .researchPrivacy(privacy){invalidate()}
          .sheet(isPresented:$history){ReportHistoryView()}
+    }
+    private func invalidate(){forget();error="来源可见性已变化。旧报告已隐藏，请重新读取。"}
+    private func forget(){
+        generation=UUID();encoded=nil;markdown="";query=nil;digest=nil;privacy=nil;history=false;busy=false
     }
     private func load(){
         var payload=ResearchDashboardStore.values(from:first,through:last,category:category,device:device)
@@ -54,18 +57,17 @@ struct LLPeriodicReport:Decodable {
         // Noncustom report ranges are derived from anchor by the worker.
         if period != "custom" {payload.removeValue(forKey:"from");payload.removeValue(forKey:"through")}
         guard let request=try? JSONSerialization.data(withJSONObject:payload) else{return}
-        let ticket=UUID(); generation=ticket;busy=true;error="";markdown="";encoded=nil;query=nil;digest=nil
+        forget();let ticket=UUID();generation=ticket;busy=true;error=""
         let identity=Worker.vaultID
         Worker.queue.async {
             do {
                 let response=try Worker.call("statistics",input:request)
                 let data=try JSONDecoder().decode(LLPeriodicReport.self,from:response)
+                let revision=try ResearchPrivacy.stamp(response)
                 DispatchQueue.main.async {
                     guard generation==ticket else{return}
-                    guard Worker.vaultID==identity,(try? Worker.checkStore()) != nil else {
-                        busy=false;encoded=nil;markdown="";return
-                    }
-                    busy=false;markdown=data.report.markdown;encoded=response;query=request;digest=data.report.digest
+                    guard Worker.vaultID==identity,ResearchPrivacy.matches(revision) else{invalidate();return}
+                    busy=false;privacy=revision;markdown=data.report.markdown;encoded=response;query=request;digest=data.report.digest
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -76,40 +78,48 @@ struct LLPeriodicReport:Decodable {
         }
     }
     private func save(json:Bool) {
-        guard !busy,(try? Worker.checkStore()) != nil,let query,let digest else{return}
+        guard !busy,let query,let digest,let privacy,ResearchPrivacy.matches(privacy) else{return}
+        let opened=generation, identity=Worker.vaultID
         let panel=NSSavePanel()
         panel.nameFieldStringValue="LifeLog-Report-"+dayKey(last)+(json ? ".json" : ".md")
         panel.message="这份文件包含所选周期的本机统计及证据索引。请选择你愿意保存的位置。"
         guard panel.runModal() == .OK,let target=panel.url else{return}
+        guard generation==opened,Worker.vaultID==identity,ResearchPrivacy.matches(privacy) else{
+            forget();error="来源可见性已发生变化，未写文件。";return
+        }
         let token=UUID();generation=token;busy=true
-        let identity=Worker.vaultID
         Worker.queue.async {
             do {
                 let fresh=try Worker.call("statistics",input:query)
                 let result=try JSONDecoder().decode(LLPeriodicReport.self,from:fresh)
+                let revision=try ResearchPrivacy.stamp(fresh)
+                let content=try ResearchPrivacy.content(fresh)
+                var publicObject=try JSONSerialization.jsonObject(with:fresh) as? [String:Any] ?? [:]
+                publicObject.removeValue(forKey:"_privacy");publicObject.removeValue(forKey:"_content")
+                let output:Data
+                if json{output=try JSONSerialization.data(withJSONObject:publicObject,options:[.sortedKeys])}
+                else{output=Data(result.report.markdown.utf8)}
                 DispatchQueue.main.async {
                     guard generation==token else{return}
                     busy=false
-                    guard Worker.vaultID==identity,(try? Worker.checkStore()) != nil else {
-                        encoded=nil;markdown="";self.digest=nil;return
-                    }
+                    guard Worker.vaultID==identity,revision==privacy,ResearchPrivacy.matches(revision) else{invalidate();return}
                     guard result.report.digest==digest else {
-                        encoded=nil;markdown="";self.digest=nil
+                        forget()
                         self.error="来源或可见性发生变化。为安全起见没有写文件，请重新选择报告周期后复核。"
                         return
                     }
-                    do {try Self.writePrivate(json ? fresh : Data(result.report.markdown.utf8),to:target)}
-                    catch {self.error="没有写入：请换一个未使用的文件名。原始资料没改动。"}
+                    do {try Self.writePrivate(output,to:target,revision:revision,content:content)}
+                    catch {if !ResearchPrivacy.matches(revision){forget()};self.error="没有写入：请重新核验来源，或换一个未使用的文件名。原始资料没改动。"}
                 }
             } catch {
                 DispatchQueue.main.async {
                     guard generation==token else{return}
-                    busy=false;self.error="没能重新核对证据，未写文件。"
+                    if !ResearchPrivacy.matches(privacy){forget()};busy=false;self.error="没能重新核对证据，未写文件。"
                 }
             }
         }
     }
-    private static func writePrivate(_ data:Data,to target:URL)throws {
+    private static func writePrivate(_ data:Data,to target:URL,revision:String,content:Int64)throws {
         let temp=target.deletingLastPathComponent().appendingPathComponent(".LifeLogReport-"+UUID().uuidString)
         let fd=Darwin.open(temp.path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0o600)
         guard fd>=0 else{throw Failure(message:"无法创建私有文件")}
@@ -121,7 +131,9 @@ struct LLPeriodicReport:Decodable {
         try handle.close()
         // Same-directory hard link atomically publishes only a new name.
         // Never replace an existing file/symlink or a competing writer.
-        guard Darwin.link(temp.path,target.path)==0 else{throw Failure(message:"目标已存在或目录不支持安全保存")}
+        try ResearchPrivacy.whilePublishing(revision,content:content){
+            guard Darwin.link(temp.path,target.path)==0 else{throw Failure(message:"目标已存在或目录不支持安全保存")}
+        }
     }
 
 }

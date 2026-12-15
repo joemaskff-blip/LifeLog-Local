@@ -145,6 +145,7 @@ def run(c,home,api,args,req):
     return module('paths').run(c,home,api,req.get('key') or args.day,extract,memory.content)
  if api.available(home)<(max(256,args.reserve_mib)<<20):raise ValueError('资料库空间不足，已暂停记忆更新')
  schema(c)
+ if hasattr(api,'visibility_module'):api.visibility_module().ensure(c)
  if mode=='review':
     state=req['state'];ident=req['key'];edit=req.get('q','').strip()[:1000]
     if state not in ('隐藏','排除','纠正','') or (state=='纠正' and not edit):raise ValueError('请填写纠正内容')

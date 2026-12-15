@@ -166,14 +166,20 @@ class PeriodReports(unittest.TestCase):
         self.assertIn('"compare":true',row[1])
         self.assertEqual(self.request("report_read",report_id=a)["status"],"stale")
 
-    def test_hard_proof_limit_is_not_exported_as_complete_and_has_explicit_retry(self):
-        self.events()
+    def test_proof_limit_publishes_explicit_partial_without_losing_originals(self):
+        rows=self.events()
         with patch.object(p,"MAX_REFS",1),patch.object(fixture.api,"now",return_value=self.now()):
             out=self.request('report_tick')
-            self.assertEqual(out['state'],'blocked')
-            self.assertEqual(out['failed'],1)
-        self.assertEqual(self.request('report_history')['items'],[])
-        self.assertEqual(self.request('report_retry')['failed'],0)
+        self.assertEqual(out['state'],'published')
+        read=self.request('report_read',report_id=out['report_id'])
+        self.assertEqual(read['status'],'available')
+        self.assertEqual(read['proof']['status'],'partial')
+        self.assertEqual(read['proof']['reasons'],['reference_bound'])
+        self.assertEqual(read['report']['totals']['observed_ms'],60_000)
+        refs=self.request('report_proof',report_id=out['report_id'])
+        self.assertEqual(refs['index_status'],'partial')
+        self.assertEqual(refs['refs'],[])
+        self.assertEqual(self.c.execute("SELECT count(*) FROM items").fetchone()[0],len(rows))
 
     def test_cli_detached_cannot_tick_or_write_and_history_is_readonly(self):
         self.events();saved=self.publish()['report_id']

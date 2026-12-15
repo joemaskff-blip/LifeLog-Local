@@ -48,7 +48,7 @@ jobs:
           version=$(plutil -extract CFBundleShortVersionString raw LifeLog.app/Contents/Info.plist)
           bundleBuild=$(plutil -extract CFBundleVersion raw LifeLog.app/Contents/Info.plist)
           echo "Built LifeLog $version ($bundleBuild) on $(sw_vers -productVersion) $(uname -m)"
-          if [[ "$GITHUB_REF" == refs/heads/development/cp26-30-final-candidate ]]; then test "$bundleBuild" = 30001; fi
+          if [[ "$GITHUB_REF" == refs/heads/development/cp26-30-final-candidate ]]; then test "$bundleBuild" = 30002; fi
           test "$version" = "$(cat ../VERSION)"
           test "$(LifeLog.app/Contents/MacOS/LifeLog --version)" = "$version ($bundleBuild)"
       - name: Test disposable encrypted vault, backup and chat persistence
@@ -77,12 +77,15 @@ jobs:
           candidate="$RUNNER_TEMP/lifelog-candidate"
           mkdir -p "$candidate"
           /usr/bin/codesign --verify --deep --strict LifeLog.app
+          python3 -IB ../Tools/check_capability_matrix.py --commit "$GITHUB_SHA" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --output "$candidate/CAPABILITY-EVIDENCE.json"
           /usr/bin/ditto -c -k --sequesterRsrc --keepParent LifeLog.app "$candidate/LifeLog-macOS-arm64-candidate.zip"
           (
             cd "$candidate"
-            shasum -a 256 LifeLog-macOS-arm64-candidate.zip > SHA256SUMS
-            shasum -a 256 -c SHA256SUMS
             printf 'commit=%s\nversion=%s\nbuild=%s\n' "$GITHUB_SHA" "$(cat "$GITHUB_WORKSPACE/VERSION")"               "$(plutil -extract CFBundleVersion raw "$GITHUB_WORKSPACE/Mac/Info.plist")" > BUILD-INFO.txt
+            shasum -a 256 LifeLog-macOS-arm64-candidate.zip BUILD-INFO.txt CAPABILITY-EVIDENCE.json > SHA256SUMS
+            shasum -a 256 -c SHA256SUMS
           )
       - name: Retain candidate artifact for review
         if: github.ref == 'refs/heads/development/1.0-rc-candidate' || github.ref == 'refs/heads/development/cp15-core-integration' || github.ref == 'refs/heads/development/cp16-20-product-candidate' || github.ref == 'refs/heads/development/cp21-25-research-engine' || github.ref == 'refs/heads/development/cp26-30-final-candidate'

@@ -34,3 +34,6 @@ Release is paused. Verify that the screenshot artifact and signed Mac archive we
 
 ## CP30 Candidate
 See [the acceptance and rollback manual](CP30-OPERATOR-ACCEPTANCE.md), [the P0–P3 register](CP30-DEFECTS.md), and [the CP01–CP25 feature evidence matrix](CAPABILITY-MATRIX.json). Candidate build uses 0.30.0 (30001) on Apple Silicon/macOS 26+, not a formal 1.0 publication. Current and macOS 15 compatibility are different builds; verify matching SHA and expected skips before making claims. No personal device/account was used.
+
+## CP30-R1 finite candidate
+[Focused acceptance, diagnostics, limitations and rollback](CP30-R1-ACCEPTANCE.md). Compare the actual Actions conclusions for the same SHA verified by all the candidate checksums. Build 30002 is distinct from the CP30 baseline. Native fixture rendering does not exercise physical lock/sleep or secure sharing with any real account. Preserve all old source, reports and backups.

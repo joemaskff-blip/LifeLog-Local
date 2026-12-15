@@ -31,6 +31,7 @@ private struct LLReportProof:Decodable {
     @State private var error=""
     @State private var busy=false
     @State private var ticket=UUID()
+    @State private var privacy:String?
     @State private var evidence:MemoryRow?
     @State private var askRetry=false
 
@@ -66,7 +67,7 @@ private struct LLReportProof:Decodable {
                         if let current {
                             switch state {
                             case "available":
-                                Text("来源在打开时核对；若你更正了记录，请重新核验。").font(.caption).foregroundStyle(.secondary)
+                                Text("来源有可见性变更时，这份报告会隐藏，请重新打开核验。").font(.caption).foregroundStyle(.secondary)
                                 Button("重新核验版本"){read(current)}.buttonStyle(.link)
                                 Text(verbatim:markdown).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
                                 Divider()
@@ -95,7 +96,7 @@ private struct LLReportProof:Decodable {
         }.padding(20).frame(width:745,height:540)
         .onAppear {list(from:0)}
         .onDisappear {clear()}
-        .onReceive(NotificationCenter.default.publisher(for:.lifeLogVaultDidClose)){_ in clear();dismiss()}
+        .researchPrivacy(privacy,report:state=="available" ? current?.id:nil){invalidate()}
         .sheet(item:$evidence){OriginalView(row:$0)}
         .confirmationDialog("在本机后台重试失败的报告？",isPresented:$askRetry,titleVisibility:.visible){
             Button("排队重试"){ask(["mode":"report_retry"]){(_:RetryResult) in
@@ -104,25 +105,41 @@ private struct LLReportProof:Decodable {
             Button("取消",role:.cancel){}
         }
     }
+    private func invalidate(){clear();error="来源可见性或记录已变化。已隐藏旧内容，请关闭后重新打开核验。"}
     private struct RetryResult:Decodable {let state:String}
     private func clear() {
-        ticket=UUID();records=[];pageCursor=0;current=nil;markdown="";state="";rows=[];busy=false;evidence=nil
+        ticket=UUID();records=[];pageCursor=0;current=nil;markdown="";state="";rows=[];busy=false;evidence=nil;privacy=nil;askRetry=false;more=false;moreProof=false;error=""
     }
     private func ask<T:Decodable>(_ q:[String:Any], _ done:@escaping(T)->Void) {
         guard !busy,let raw=try? JSONSerialization.data(withJSONObject:q) else{return}
-        let identity=Worker.vaultID, token=UUID()
+        let identity=Worker.vaultID, token=UUID(), prior=privacy
+        let operation=q["mode"] as? String
+        let reportID=q["report_id"] as? String
+        let needsReceipt=operation != "report_retry"
         ticket=token;busy=true;error=""
         Worker.queue.async {
             do{
-                let value=try JSONDecoder().decode(T.self,from:Worker.call("statistics",input:raw))
+                let response=try Worker.call("statistics",input:raw)
+                let value=try JSONDecoder().decode(T.self,from:response)
+                let revision:String?
+                if needsReceipt{revision=try ResearchPrivacy.stamp(response)}else{revision=nil}
                 DispatchQueue.main.async {
                     guard ticket==token else{return}
                     guard Worker.vaultID==identity,(try? Worker.checkStore()) != nil else{clear();return}
+                    if let revision {
+                        guard (prior==nil || prior==revision),ResearchPrivacy.matches(revision) else{invalidate();return}
+                        privacy=revision
+                    }
+                    let containsEvidence=operation=="source" ||
+                        (value as? LLHistoryContent)?.status=="available" ||
+                        (value as? LLReportProof)?.status=="available"
+                    if containsEvidence,let reportID,!ResearchPrivacy.historyMatches(reportID){invalidate();return}
                     busy=false;done(value)
                 }
             } catch {
                 DispatchQueue.main.async {
                     guard ticket==token else{return}
+                    if let prior,!ResearchPrivacy.matches(prior){invalidate();return}
                     busy=false;self.error="没有读到已核验的报告或证据。"
                 }
             }
@@ -153,5 +170,8 @@ private struct LLReportProof:Decodable {
             moreProof=r.has_more
         }
     }
-    private func open(_ id:String){ask(["mode":"source","ref":id]){(r:MemoryRow) in evidence=r}}
+    private func open(_ id:String){
+        guard let report=current else{return}
+        ask(["mode":"source","ref":id,"report_id":report.id]){(r:MemoryRow) in evidence=r}
+    }
 }

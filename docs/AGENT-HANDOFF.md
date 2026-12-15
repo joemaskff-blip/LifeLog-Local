@@ -50,3 +50,6 @@ Use `development/cp21-25-research-engine` exact GitHub HEAD (baseline db4994c); 
 
 ### CP30 independent review
 Use `development/cp26-30-final-candidate` and the exact artifact SHA. Read `docs/dev/CAPABILITY-MATRIX.json`, `CP30-DEFECTS.md`, `CP30-OPERATOR-ACCEPTANCE.md`, and all dated model evidence. Re-run `python3 -IB Tools/check_capability_matrix.py` and `bash Tools/check_local_acceptance.sh` from clean source. Confirm local immutable report revisions, dependency-proof stale handling, exact timestamp/currency trading observation only, independent sealed restore and same-day study attestation as self-report, not causal inference. Default no external services or actions. Device-dependent tests remain explicitly separate.
+
+### CP30-R1 bounded candidate
+Use the same candidate branch, but verify the exact new head and build **0.30.0 (30002)**. The earlier 30001 artifact is only a baseline. Start with [the focused operator/independent-review checklist](dev/CP30-R1-ACCEPTANCE.md) and the per-SHA evidence JSON inside the candidate artifact. An old failed or passed macOS job must not substitute for the new exact run. Stop after candidate review; do not merge or publish.

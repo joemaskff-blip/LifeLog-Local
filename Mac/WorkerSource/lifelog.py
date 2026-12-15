@@ -191,6 +191,12 @@ def decode(name,kind,stamp,buf,mtime):
 def nested(p,parent):
     return p==parent or parent in p.parents
 
+def visibility_module():
+    spec=importlib.util.spec_from_file_location('_ll_research_visibility',Path(__file__).with_name('research_visibility.py'))
+    module=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
 RESTORE_STAGING_PREFIX=".LifeLog-Restore-"
 
 def incomplete(home):
@@ -212,6 +218,8 @@ def database(home):
             raise ValueError("数据库版本较新，请先更新应用")
         if version<2:migrate(con)
         if version<3:upgrade3(con,home)
+        visibility_module().ensure(con)
+        con.commit()
         yield con
         con.commit()
     finally:
@@ -1357,25 +1365,50 @@ def research_request(home,args):
         if args.cmd=='research-study':
             return research_worker('research').run(con,home,args,payload,api)
         module=research_worker('statistics')
-        if mode=='comparison':
-            return research_worker('comparison').dashboard_pair(con,home,api,module,payload)
-        if mode=='source':
-            ident=payload.get('ref')
-            if set(payload)!={'mode','ref'} or not isinstance(ident,str) or len(ident)>100:
-                raise ValueError("证据编号无效")
-            row=con.execute("SELECT coalesce(flags,'') FROM items WHERE id=?",(ident,)).fetchone()
-            reviewed=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ll_review'").fetchone()
-            if not row or not module.eligible_flags(row[0]) or reviewed and con.execute(
-                    "SELECT 1 FROM ll_review WHERE id=? AND state IN ('隐藏','排除')",(ident,)).fetchone():
-                raise ValueError("证据未公开给本机研究页")
-            args.item=ident
-            evidence=research_worker('memory').run(con,home,api,args,{})
-            evidence.update(nearby=[],copies=[],url=None)
-            return evidence
-        if mode in ('publish','report_history','report_read','report_proof','report_tick','report_retry'):
-            return research_worker('period_reports').run(con,module,api,payload)
-        return module.run(con,home,api,payload)
+        fences=visibility_module()
+        start=fences.current(con) if not write else None
+        revision=fences.content(con) if start is not None else None
+        value=statistics_value(con,module,home,api,args,payload)
+    if not write:
+        final=fences.fresh(target)
+        # Detached synthetic/legacy fixtures may have no installed fence yet;
+        # the live encrypted app must never display an unversioned response.
+        if final!=start or (args.vault_id and start is None):
+            raise ValueError("来源可见性已变化，已丢弃旧统计或证据，请重新读取")
+        value["_privacy"]=start
+        value["_content"]=revision
+    return value
 
+
+def statistics_value(con,module,home,api,args,payload):
+    mode=payload['mode']
+    if mode=='comparison':
+        return research_worker('comparison').dashboard_pair(con,home,api,module,payload)
+    if mode=='source':
+        ident=payload.get('ref')
+        if set(payload) not in ({'mode','ref'},{'mode','ref','report_id'}) or not isinstance(ident,str) or len(ident)>100:
+            raise ValueError("证据编号无效")
+        if 'report_id' in payload:
+            period=research_worker('period_reports')
+            meta,status,_=period.fetch(con,module,payload['report_id'])
+            if status!='available' or not con.execute(
+                    'SELECT 1 FROM ll_period_report_refs_v2 WHERE report_id=? AND id=? LIMIT 1',
+                    (meta['report_id'],ident)).fetchone():
+                raise ValueError("该历史版本或证据不再可用")
+        row=con.execute("SELECT coalesce(flags,'') FROM items WHERE id=?",(ident,)).fetchone()
+        reviewed=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ll_review'").fetchone()
+        review=con.execute("SELECT state,correction FROM ll_review WHERE id=?",(ident,)).fetchone() if reviewed else None
+        if not row or not module.eligible_flags(row[0]) or review and review[0] in ('隐藏','排除'):
+            raise ValueError("证据未公开给本机研究页")
+        args.item=ident
+        evidence=research_worker('memory').run(con,home,api,args,{})
+        evidence.update(nearby=[],copies=[],url=None)
+        if review and review[0]=='纠正' and review[1]:
+            evidence.update(text=review[1],reason='用户纠正',path='',warning='')
+        return evidence
+    if mode in ('publish','report_history','report_read','report_proof','report_tick','report_retry'):
+        return research_worker('period_reports').run(con,module,api,payload)
+    return module.run(con,home,api,payload)
 
 def run(args):
     if args.cmd in ("vault-open","vault-create","vault-lock"):
@@ -1383,7 +1416,14 @@ def run(args):
         if args.cmd=="vault-lock":
             vault.lock(root,disk_image)
             return {"locked":True}
-        return vault.unlock(root,args.cmd=="vault-create",secret_input(),disk_image)
+        opened=vault.unlock(root,args.cmd=="vault-create",secret_input(),disk_image)
+        try:
+            store=vault.check(root,opened["identity"])
+            with database(store):pass
+        except BaseException:
+            with contextlib.suppress(ValueError,OSError):vault.lock(root,disk_image)
+            raise
+        return opened
     if args.cmd=="trade-intake" and not args.vault_id:
         raise ValueError("交易收件只能在已解锁的加密资料库运行")
     if args.vault_id:

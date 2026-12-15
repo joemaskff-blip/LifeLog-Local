@@ -65,6 +65,14 @@ extension Worker {
             throw Failure(message:"程序包数据自检未通过")
         }
         print("PASS · 应用资源、收件、原件巡检、日报、备份及恢复")
+        do {
+            let liveFixture=testBase
+            testBase=root.appendingPathComponent("PrivacyFixture")
+            defer {testBase=liveFixture}
+            let privacyEntry=Event("note","随记","合成研究隐私样本")
+            try save([privacyEntry])
+            try researchPrivacySmoke(privacyEntry,resultDirectory:root)
+        }
         // Generated black-on-white English word; contains no personal image or metadata.
         guard let png = Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAeAAAACgCAAAAADxkOCRAAAAAnRSTlMAAHaTzTgAAANLSURBVHja7d3bdtowFABRq6v//8vqS0IcdLFUMDqaNfutruTQDHJcME7Kh8j+rH4AupeB4QwMZ2A4A8MZGM7AcAaGMzCcgeEMDGdgOAPDGRjOwHAGhjMwnIHhDAxnYDgDwxkYzsBwBoYzMJyB4QwMZ2A4A8MZGM7AcAaGMzCcgeEMDGdgOAPDGRjOwHAGhjMwnIHhDAxnYDgDwxkYzsBwBoYzMJyB4QwMZ2A4A8MZGM7AcH9XfNF0HMeRJ4ek9uD53/008AiqX3p0yq8Hu/RXU60InN4yZHpaHhzX22UayZXKP69rvGQF7yPVNg0ceyobFzU2cE9qbM2TM65m3ciTrLbUrJWmZ/Rm3Wq7Ffy5ZXDqkZ83pXwx4/Q4l3R92C3wSN/3PAceXU67y4+ttcKNk+28tPFugT+m1vc4JS4LN2Z8bVnV2J/BfbmoVRyuWwNGtt7PwHVf+WpZGoW/Z7RK5jWJDVw1+orJ4IzOvLsZuCd3N6fxGesYuGOiVpqe8SEGrrk63sbr2GTgFxTPg4DhDdw2f4QOyMAV17kCLtUGA78i7sJ92C1w6G9pxHW93WvRZeF8PaQ67ErEXPN2W8GaZGC47Q7RWwnwH2VXMNxuK3hoCTBOj96DuILte0IMrJPdDtF7CXBppSu4KfSLZsMM/EYRnxIGfsUGp3MG/i8R12qdgSs6F9X1ZwRk4BcMvo+1lIFrrhbkwHuWURi4Y35BxlvCBu5J3c15fMY6Bq7qHnFTb0a0wgau65xIp99DnmZEK2zgvvKmDI2+5YAY1gW+7/swuuexjxA+3Uep3TcXYz7xj72y8N2kN138OLznycsvc/oZVR5+qx8cTkc5ZfWK9u3Cpp9eo9dW5aMzpT3tVv4Mbmt/Jn/+L/r7u5EruCdPr8PcPCJ7p7uI8vyVr9XE617JTGFfRA1k/m6ztbuoLXrsBmbzJAvOwHAGhjMwnIHhDAxnYDgDwxkYzsBwBoYzMJyB4QwMZ2A4A8MZGM7AcAaGMzCcgeEMDGdgOAPDGRjOwHAGhjMwnIHhDAxnYDgDwxkYzsBwBoYzMJyB4QwMZ2A4A8MZGM7AcAaGMzCcgeEMDGdgOAPDGRjOwHAGhjMwnIHhDAxnYDgDw/0Di/RsXtpecocAAAAASUVORK5CYII=") else {
             throw Failure(message:"识别自检图损坏")

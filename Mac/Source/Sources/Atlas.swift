@@ -18,6 +18,7 @@ struct AtlasData:Decodable {
  func load(_ reserve:Int,_ mode:String,_ key:String="",_ state:String="",_ q:String=""){
     guard !busy else{return}
     guard !Archive.shared.busy else{error="后台正在整理，完成后请重试";return}
+    if mode=="review" {NotificationCenter.default.post(name:.lifeLogResearchVisibilityChanging,object:nil)}
     busy=true;MemoryStore.active+=1;error=""
     let payload=["atlas":"1","mode":mode,"key":key,"state":state,"q":q]
     MemoryStore.queue.async {

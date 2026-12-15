@@ -5,6 +5,7 @@ struct LLObservedPair:Decodable {
     let status,reason:String
     let calendar_days,matched_days:Int
     let observed_delta_ms:Int64?
+    let description:LLComparisonDescription?
 }
 struct LLComparison:Decodable {
     let current:LLStatistics
@@ -62,16 +63,31 @@ enum LLStatCalendar {
         case "近 30 天": return (days(today,-29),today)
         case "本周": return (c.dateInterval(of:.weekOfYear,for:today)?.start ?? today,today)
         case "本月": return (c.dateInterval(of:.month,for:today)?.start ?? today,today)
+        case "上周": return previousCalendarPeriod(.weekOfYear, today: today)
+        case "上月": return previousCalendarPeriod(.month, today: today)
+        case "上年": return previousCalendarPeriod(.year, today: today)
+        case "上季度":
+            let components=c.dateComponents([.year,.month],from:today)
+            guard let year=components.year,let month=components.month,
+                  let current=c.date(from:DateComponents(year:year,month:((month-1)/3)*3+1,day:1)),
+                  let previous=c.date(byAdding:.month,value:-3,to:current) else{return(today,today)}
+            return (previous,days(current,-1))
         case "本年": return (c.dateInterval(of:.year,for:today)?.start ?? today,today)
         default:return (today,today)
         }
+    }
+    private static func previousCalendarPeriod(_ unit:Calendar.Component,today:Date) -> (Date,Date) {
+        let c=fixed
+        guard let start=c.dateInterval(of:unit,for:today)?.start,
+              let prev=c.dateInterval(of:unit,for:days(start,-1))?.start else{return(today,today)}
+        return(prev,days(start,-1))
     }
     static func previous(_ first:Date,_ last:Date) -> (Date,Date) {
         let c=fixed, n=(c.dateComponents([.day],from:c.startOfDay(for:first),to:c.startOfDay(for:last)).day ?? 0)+1
         return (days(first,-max(1,n)),days(first,-1))
     }
 }
-private func statDuration(_ ms:Int64?) -> String {
+func statDuration(_ ms:Int64?) -> String {
     guard let ms else{return "未知"}
     let m=ms/60_000
     if ms>0 && m==0 {return "< 1 分钟"}
@@ -84,6 +100,7 @@ private func statDuration(_ ms:Int64?) -> String {
     @Published private(set) var comparable:LLObservedPair?
     @Published private(set) var busy=false
     @Published private(set) var notice=""
+    @Published private(set) var privacy:String?
     @Published var evidence:MemoryRow?
     private var generation=0
     private var task: DispatchWorkItem?
@@ -93,11 +110,8 @@ private func statDuration(_ ms:Int64?) -> String {
         if let device {p["device"]=device}
         return p
     }
-    nonisolated static func dashboard(_ p:[String:Any]) throws -> LLStatistics {
-        try JSONDecoder().decode(LLStatistics.self,from:Worker.call("statistics",input:JSONSerialization.data(withJSONObject:p)))
-    }
     func forget() {
-        generation+=1; task?.cancel();data=nil;prior=nil;comparable=nil;evidence=nil;notice="";busy=false
+        generation+=1; task?.cancel();data=nil;prior=nil;comparable=nil;evidence=nil;notice="";busy=false;privacy=nil
     }
     func load(_ first:Date,_ last:Date,category:String?,device:String?,compare:Bool) {
         guard dayKey(first)<=dayKey(last) else{forget(); notice="结束日期不能早于开始日期。";return}
@@ -109,15 +123,22 @@ private func statDuration(_ ms:Int64?) -> String {
         busy=true
         let item=DispatchWorkItem{[weak self] in
             do {
-                let paired: LLComparison? = compare ? (try? JSONDecoder().decode(LLComparison.self,
-                    from:Worker.call("statistics",input:JSONSerialization.data(withJSONObject:diff)))) : nil
+                let pairedRaw:Data? = compare ? (try? Worker.call("statistics",input:JSONSerialization.data(withJSONObject:diff))) : nil
+                let paired=pairedRaw.flatMap{try? JSONDecoder().decode(LLComparison.self,from:$0)}
                 let now:LLStatistics
-                if let paired {now=paired.current} else {now=try Self.dashboard(p)}
+                let revision:String
+                if let paired,let pairedRaw {
+                    now=paired.current;revision=try ResearchPrivacy.stamp(pairedRaw)
+                } else {
+                    let raw=try Worker.call("statistics",input:JSONSerialization.data(withJSONObject:p))
+                    now=try JSONDecoder().decode(LLStatistics.self,from:raw)
+                    revision=try ResearchPrivacy.stamp(raw)
+                }
                 DispatchQueue.main.async {
                     guard let self,self.generation==ticket else{return}
-                    guard Worker.vaultID==identity,(try? Worker.checkStore()) != nil else{self.forget();return}
-                    self.data=now; self.prior=paired?.prior;self.comparable=paired?.comparison; self.busy=false
-                    if compare && paired?.prior==nil {self.notice="上一等长区间不可用；本期统计仍然保留。"}
+                    guard Worker.vaultID==identity,ResearchPrivacy.matches(revision) else{self.forget();return}
+                    self.privacy=revision;self.data=now;self.prior=paired?.prior;self.comparable=paired?.comparison;self.busy=false
+                    if compare && paired?.prior==nil {self.notice="上期比较不可用；本期统计仍然保留。"}
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -133,9 +154,11 @@ private func statDuration(_ ms:Int64?) -> String {
         Worker.queue.async {[weak self] in
             do {
                 let p=["mode":"source","ref":id]
-                let item=try JSONDecoder().decode(MemoryRow.self,from:Worker.call("statistics",input:JSONSerialization.data(withJSONObject:p)))
+                let raw=try Worker.call("statistics",input:JSONSerialization.data(withJSONObject:p))
+                let item=try JSONDecoder().decode(MemoryRow.self,from:raw), revision=try ResearchPrivacy.stamp(raw)
                 DispatchQueue.main.async {
-                    guard let self,self.generation==ticket,Worker.vaultID==identity,(try? Worker.checkStore()) != nil else{return}
+                    guard let self,self.generation==ticket else{return}
+                    guard Worker.vaultID==identity,self.privacy==revision,ResearchPrivacy.matches(revision) else{self.forget();return}
                     self.evidence=item
                 }
             } catch {
@@ -158,7 +181,7 @@ private func statDuration(_ ms:Int64?) -> String {
     @State private var compare=false
     @State private var viewingReports=false
     @State private var viewingStudy=false
-    private let choices=["今天","昨天","近 7 天","近 30 天","本周","本月","本年","自定义"]
+    private let choices=["今天","昨天","近 7 天","近 30 天","本周","本月","本年","上周","上月","上季度","上年","自定义"]
 
     private var key:String {[dayKey(first),dayKey(last),category ?? "",device ?? "",String(compare)].joined(separator:"|")}
     var body: some View {
@@ -178,7 +201,7 @@ private func statDuration(_ ms:Int64?) -> String {
                     .onChange(of:preset){_,value in
                         if value != "自定义" {(first,last)=LLStatCalendar.range(value)}
                     }
-                Toggle("比较前一等长区间",isOn:$compare)
+                Toggle("周期比较",isOn:$compare)
                 Spacer()
                 Button("刷新"){reload()}
             }
@@ -210,6 +233,7 @@ private func statDuration(_ ms:Int64?) -> String {
         }
         .task(id:key){reload()}
         .onDisappear{store.forget()}
+        .researchPrivacy(store.privacy){store.forget();viewingReports=false;viewingStudy=false}
         .sheet(item:$store.evidence){OriginalView(row:$0)}
         .sheet(isPresented:$viewingReports){ResearchReportView(first:first,last:last,category:category,device:device)}
         .sheet(isPresented:$viewingStudy){ResearchStudyView()}
@@ -276,7 +300,11 @@ struct ResearchMetricPanel: View {
             }
             if let prior {
                 VStack(alignment:.leading,spacing:4){
-                    Text("上一等长区间：\(prior.coverage.status == "unknown" ? "未知" : statDuration(prior.totals.observed_ms)) · 有证据 \(prior.coverage.days_with_evidence) 天。")
+                    if let description=comparison?.description {
+                        ResearchComparisonDescription(value:description)
+                    } else {
+                        Text("上期观测：\(prior.coverage.status == "unknown" ? "未知" : statDuration(prior.totals.observed_ms)) · 有证据 \(prior.coverage.days_with_evidence) 天。")
+                    }
                     if let p=comparison {
                         if let delta=p.observed_delta_ms {
                             Text("在 \(p.matched_days)/\(p.calendar_days) 个同星期且双方有记录的日期，观测前台差：\(delta<0 ? "−" : "+")\(statDuration(abs(delta)))。不代表实际投入变了。")

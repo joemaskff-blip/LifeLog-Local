@@ -19,6 +19,7 @@ MAX_REFS=90_000
 MAX_SEED=8
 MAX_DIRTY=8
 MAX_RETRY=5
+OLDEST_CLAIM_INTERVAL=4
 LEASE_MS=180_000
 HEX=re.compile(r"[a-f0-9]{64}\Z")
 DAY_RX=re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
@@ -107,6 +108,8 @@ def schema(con):
            job_id TEXT PRIMARY KEY,settings TEXT NOT NULL,due INTEGER NOT NULL,requested_epoch INTEGER NOT NULL,
            attempts INTEGER NOT NULL,state TEXT NOT NULL,lease INTEGER NOT NULL,token TEXT,last_code TEXT)""",
         """CREATE INDEX IF NOT EXISTS ll_period_jobs_pick_v2 ON ll_period_report_jobs_v2(state,due)""",
+        """CREATE TABLE IF NOT EXISTS ll_report_scheduler_r1(
+          id INTEGER PRIMARY KEY CHECK(id=1),claims INTEGER NOT NULL)""",
         "INSERT OR IGNORE INTO ll_report_meta_v2 VALUES(1,0,0,0,0)",
     ]
     for sql in statements:con.execute(sql)
@@ -207,6 +210,11 @@ def migrate(con):
 def prepare(con):
     missing_fence=exists(con,"ll_period_reports_v2") and not exists(con,"ll_report_integrity_v2")
     schema(con);arm(con,missing_fence);migrate(con)
+    # Old resource-bound jobs can now publish labeled partial snapshots.
+    installed=con.execute("INSERT OR IGNORE INTO ll_report_scheduler_r1 VALUES(1,0)").rowcount
+    if installed:
+        con.execute("""UPDATE ll_period_report_jobs_v2 SET state='queued',attempts=0,lease=0,token=NULL,last_code=NULL
+                       WHERE state='failed' AND last_code='source_bound'""")
 
 
 def lookup_config(stats,payload):
@@ -227,7 +235,8 @@ class Evidence:
     def __init__(self):
         self.rows=[]
         self.seen=set()
-        self.count=0
+        self.indexed_days=[]
+        self.limited=False
 
     def record(self,key,role,ids,detail):
         for i,ident in enumerate(ids):
@@ -235,11 +244,25 @@ class Evidence:
             occurrence=digest(encoded([ids,detail,i]))[:32]
             item=(key,role,ident,occurrence)
             if item in self.seen:continue
+            if len(self.rows)>=MAX_REFS:raise ProofLimit("reference_budget")
             self.seen.add(item)
             self.rows.append((*item,encoded(detail)))
-            if len(self.rows)>MAX_REFS:raise ProofLimit("reference_budget")
 
     def receive(self,key,sessions,points,signals):
+        if self.limited:return
+        start=len(self.rows)
+        try:
+            self._day(key,sessions,points,signals)
+        except ProofLimit:
+            # Either index a whole scanned day or none of that day. Never
+            # count a truncated day's retained prefix as complete evidence.
+            for row in self.rows[start:]:self.seen.remove(row[:4])
+            del self.rows[start:]
+            self.limited=True
+        else:
+            self.indexed_days.append(key)
+
+    def _day(self,key,sessions,points,signals):
         for row in sessions:
             a,b=row["refs"]
             info=dict(start_ms=row["start_ms"],end_ms=row["end_ms"],device=row["device"],
@@ -255,10 +278,25 @@ class Evidence:
 
     def complete(self):
         self.rows.sort()
-        return digest(encoded([PROOF_VERSION,self.rows]))
+        # Stream the same canonical JSON array instead of allocating a second
+        # potentially large serialized copy of the full proof in memory.
+        sha=hashlib.sha256(f"[{PROOF_VERSION},[".encode())
+        for i,row in enumerate(self.rows):
+            if i:sha.update(b",")
+            sha.update(encoded(row).encode())
+        sha.update(b"]]")
+        return sha.hexdigest()
 
-    def aid(self,roles):
-        return list(dict.fromkeys(row[2] for row in self.rows if row[1] in roles))[:32]
+
+def day_segments(days):
+    ranges=[]
+    for cur in sorted(day(x) for x in set(days)):
+        key=cur.isoformat()
+        if ranges and cur==day(ranges[-1]["through"])+dt.timedelta(days=1):
+            ranges[-1]["through"]=key
+        else:
+            ranges.append(dict(**{"from":key,"through":key}))
+    return ranges
 
 
 def compute(con,stats,api,cfg):
@@ -267,31 +305,54 @@ def compute(con,stats,api,cfg):
     with transaction(con):
         source_epoch=con.execute("SELECT epoch FROM ll_report_meta_v2 WHERE id=1").fetchone()[0]
         out=stats.span(con,api,first,last,cfg["category"],cfg["device"],0,provenance=proof.receive)
-        if out.get("truncated"):raise ProofLimit("statistics_budget")
         out['mode']='report';out['period']=cfg["period"]
-        out['report']=stats.report(con,api,out,cfg["period"],first,last,cfg["category"],cfg["device"],cfg["compare"])
         p=first
+        prev=None
         if cfg["compare"]:
             a,b=stats.previous_period(cfg["period"],first,last)
             if a.year>=1970:
                 prev=stats.span(con,api,a,b,cfg["category"],cfg["device"],0,provenance=proof.receive)
-                if prev.get("truncated"):raise ProofLimit("comparison_budget")
                 p=min(a,first)
+        out['report']=stats.report(con,api,out,cfg["period"],first,last,cfg["category"],cfg["device"],cfg["compare"],previous=prev)
+        limits=[]
+        if out["truncated"]:limits.append("current_statistics_bound")
+        if prev and prev["truncated"]:limits.append("prior_statistics_bound")
+        if proof.limited:limits.append("reference_bound")
         evidence=proof.complete()
         for fact in out["report"]["facts"]:
             roles={"interval_open","interval_close"} if fact["label"]=="已观测前台区间并集" else {"event"}
-            # Show up to 32 links inline. Full provenance is indexed separately.
+            # Inline links are sample links; the bounded index is separately paged.
             fact["refs"]=list(dict.fromkeys(row[2] for row in proof.rows if row[1] in roles and cfg["first"]<=row[0]<=cfg["last"]))[:32]
-            fact["full_reference_role"]="duration" if "interval_open" in roles else "events"
-        out["report"]["evidence_index"]=dict(version=PROOF_VERSION,sha256=evidence,items=len(proof.rows),
-                                              basis="complete_for_report_inputs_within_engine_bounds")
-        out["report"]["model_observations"]=dict(status="not_generated",observations=[])
-        out["report"]["markdown"]+="\n证据索引："+evidence+"（详细来源保存在本机资料库）。\n"
+            if not limits:
+                fact["full_reference_role"]="duration" if "interval_open" in roles else "events"
+        info=out["report"]
+        info["evidence_index"]=dict(version=PROOF_VERSION,sha256=evidence,items=len(proof.rows),
+             status="partial" if limits else "complete",reasons=limits.copy(),indexed_days=len(set(proof.indexed_days)),
+             indexed_ranges=day_segments(proof.indexed_days),
+             basis="indexed_days_only" if limits else "complete_for_report_inputs_within_engine_bounds")
+        info["coverage_limits"]=limits
+        info["model_observations"]=dict(status="not_generated",observations=[])
+        info["markdown"]+="\n证据索引："+evidence+("（部分；仅列出已完整索引的日期）。\n" if limits else "（详细来源保存在本机资料库）。\n")
+        if limits:
+            info["markdown"]+="部分结果：达到本地扫描或证据上限。前台时长仅为已观测，未完整索引的日期不可逐条核对；原始记录保留。\n"
         out["quality"]={k:v for k,v in out["quality"].items() if k not in ("cache_hits","rows_examined")}
-        out["report"].pop("digest",None)
-        out["report"]["digest"]=digest(encoded(out["report"]))
-        raw=encoded(out)
-        if len(raw.encode())>MAX_BODY:raise ProofLimit("report_size")
+        def content():
+            info.pop("digest",None)
+            info["digest"]=digest(encoded(info))
+            return encoded(out)
+        raw=content()
+        if len(raw.encode())>MAX_BODY:
+            # Keep aggregate facts, coverage counters, and indexed provenance.
+            # Daily comparison pair lists can be recovered using local stats;
+            # do not silently return a clipped list as coverage-complete.
+            limits.append("report_detail_bound")
+            out["days"]=[]
+            info["evidence_index"]["indexed_ranges"]=[]
+            if info["comparison"]:
+                info["comparison"]["matched"]["paired_days"]=[]
+            info["markdown"]+="正文大小受限：省略逐日行与成对日期列表；可按日期查询本地统计和已索引来源。\n"
+            raw=content()
+            if len(raw.encode())>MAX_BODY:raise ProofLimit("report_size")
     return raw,proof.rows,evidence,source_epoch,index(p),index(last)
 
 
@@ -392,7 +453,8 @@ def read_report(con,stats,payload):
     if body is not None:
         proof=body["report"]["evidence_index"]
         result.update(report=body,proof=dict(snapshot_sha256=m["snapshot_sha256"],evidence_sha256=m["evidence_sha256"],
-                                            items=proof["items"]))
+                    items=proof["items"],status=proof.get("status","complete"),reasons=proof.get("reasons",[]),
+                    indexed_days=proof.get("indexed_days")))
     return result
 
 
@@ -406,7 +468,8 @@ def proof_page(con,stats,payload):
           ORDER BY day,role,id,occurrence LIMIT ? OFFSET ?""",(m["report_id"],key,key,n+1,x)).fetchall()
     return dict(status=status,refs=[dict(day=d,id=i,role=r,occurrence=occ,details=json.loads(extra))
                                   for d,i,r,occ,extra in rows[:n]],
-                evidence_sha256=m["evidence_sha256"],has_more=len(rows)>n)
+                evidence_sha256=m["evidence_sha256"],has_more=len(rows)>n,
+                index_status=body["report"]["evidence_index"].get("status","complete"))
 
 
 def seed(con,clock,stats):
@@ -488,12 +551,18 @@ def tick(con,stats,api):
         if latest:queue_one(con,stats,latest[0],latest[1])
         con.execute("""UPDATE ll_period_report_jobs_v2 SET state='failed',lease=0,token=NULL,last_code='worker_interrupted'
                     WHERE state='running' AND lease<=? AND attempts>=?""",(clock,MAX_RETRY))
-        job=con.execute("""SELECT job_id,settings,attempts FROM ll_period_report_jobs_v2
+        claims=con.execute("SELECT claims FROM ll_report_scheduler_r1 WHERE id=1").fetchone()[0]
+        oldest=(claims+1)%OLDEST_CLAIM_INTERVAL==0
+        priority="due ASC" if oldest else "due DESC"
+        # Persist the quota across restart and between workers. Failed,
+        # not-yet-due and unexpired jobs are never eligible for either lane.
+        job=con.execute(f"""SELECT job_id,settings,attempts FROM ll_period_report_jobs_v2
           WHERE (state IN ('queued','retry') AND due<=?) OR (state='running' AND lease<=?)
-          ORDER BY CASE WHEN due>=? THEN 0 ELSE 1 END,due DESC,
+          ORDER BY {priority},
                    CASE json_extract(settings,'$.period') WHEN 'day' THEN 0 WHEN 'week' THEN 1
-                     WHEN 'month' THEN 2 WHEN 'quarter' THEN 3 ELSE 4 END,job_id LIMIT 1""",(clock,clock,clock-3*DAY)).fetchone()
+                     WHEN 'month' THEN 2 WHEN 'quarter' THEN 3 ELSE 4 END,job_id LIMIT 1""",(clock,clock)).fetchone()
         if not job:return dict(counts(con),state="idle",processed=0)
+        con.execute("UPDATE ll_report_scheduler_r1 SET claims=? WHERE id=1",((claims+1)%OLDEST_CLAIM_INTERVAL,))
         key,settings,attempts=job;token=uuid.uuid4().hex
         con.execute("UPDATE ll_period_report_jobs_v2 SET state='running',lease=?,token=?,attempts=attempts+1 WHERE job_id=?",
                     (clock+LEASE_MS,token,key))
