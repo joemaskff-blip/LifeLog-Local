@@ -46,6 +46,7 @@ struct LLStatistics: Decodable {
     let evidence: [Evidence]
     let truncated: Bool
     let evidence_truncated: Bool?
+    let distribution:ResearchDistribution?
 }
 
 enum LLStatCalendar {
@@ -117,8 +118,8 @@ func statDuration(_ ms:Int64?) -> String {
         guard dayKey(first)<=dayKey(last) else{forget(); notice="结束日期不能早于开始日期。";return}
         forget()
         let ticket=generation, identity=Worker.vaultID
-        let p=Self.values(from:first,through:last,category:category,device:device)
-        let diff=Self.values(from:first,through:last,category:category,device:device)
+        let p=Self.values(from:first,through:last,category:category,device:device).merging(["distribution":true]){_,next in next}
+        let diff=p
             .merging(["mode":"comparison"]){_,next in next}
         busy=true
         let item=DispatchWorkItem{[weak self] in
@@ -341,6 +342,9 @@ struct ResearchMetricPanel: View {
             HStack(alignment:.top,spacing:12) {
                 breakdown("活动类别",value.categories.prefix(6).map{($0.category,$0.observed_ms)},chooseCategory)
                 breakdown("设备（不能相加）",value.devices.prefix(6).map{($0.device,$0.observed_ms)},chooseDevice)
+            }
+            if let distribution=value.distribution {
+                ResearchDistributionPanel(value:distribution,open:open)
             }
             if value.truncated {Text("统计范围未能完整纳入，以下只显示可验证部分。").font(.caption).foregroundStyle(.orange)}
             if !value.evidence.isEmpty {

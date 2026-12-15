@@ -31,5 +31,31 @@ class GroundedReport(unittest.TestCase):
     def test_role_does_not_conflate_chatgpt_with_user_intent(self):
         self.assertEqual(st.labels("open","ChatGPT"),(("AI 工具",),"app_role_not_intent"))
 
-if __name__=='__main__':
-    unittest.main()
+
+class NativeDashboardDimensions(unittest.TestCase):
+    def test_app_website_hour_parity_and_unknown_time(self):
+        from contextlib import closing
+        import sqlite3
+        import test310_chat_query as cp31
+        cp31.ProductionChat.setUpClass()
+        self.addCleanup(cp31.ProductionChat.doClassCleanups)
+        sample=cp31.ProductionChat()
+        result=sample.worker("statistics",dict(mode="dashboard",distribution=True,**{"from":str(cp31.LAST),"through":str(cp31.LAST)}))
+        extra=result['distribution']
+        app={r['name']:r for r in extra['applications']}['抖音']
+        site={r['name']:r for r in extra['websites']}['archive.invalid']
+        self.assertEqual(app['observed_ms'],44*60_000)
+        self.assertEqual(site['observed_ms'],15_000)
+        self.assertEqual(result['totals']['observed_ms'],44*60_000)
+        self.assertEqual(extra['hours'][9]['observed_ms'],44*60_000)
+        self.assertIsNone(extra['hours'][0]['observed_ms'])
+        self.assertGreaterEqual(len(app['refs']),4)
+        self.assertEqual(len(site['refs']),1)
+        self.assertEqual(extra['basis'],'observed_only_dimensions_overlap')
+        self.assertEqual(sample.observed(sample.turn('昨天主要浏览了哪些网站？')),site['observed_ms'])
+        # Revocation is observed by both projections; original source remains.
+        with closing(sqlite3.connect(sample.home/'LifeLog.sqlite3')) as c,c:
+            c.execute("CREATE TABLE IF NOT EXISTS ll_review(id TEXT PRIMARY KEY,state TEXT,correction TEXT)")
+            c.execute("INSERT INTO ll_review VALUES (?, '排除', '')",(site['refs'][0],))
+        redacted=sample.worker("statistics",dict(mode="dashboard",distribution=True,**{"from":str(cp31.LAST),"through":str(cp31.LAST)}))
+        self.assertEqual(redacted['distribution']['websites'],[])

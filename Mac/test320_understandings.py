@@ -2,6 +2,7 @@
 import hashlib
 import unittest
 import uuid
+from pathlib import Path
 
 import test250_product_research as prod
 from WorkerSource import statistics, understandings
@@ -99,6 +100,20 @@ class Understanding(unittest.TestCase):
         self.assertEqual(self.c.execute('SELECT count(*) FROM items').fetchone()[0],3)
         self.write('knowledge_alias',action='undo',**params)
         self.assertEqual(len(self.worker(dict(mode='knowledge_timeline'))['topics']),3)
+
+    def test_persisted_knowledge_survives_independent_restore(self):
+        a=self.item('note','主题：合成资料恢复\n我打算保留独立原件。')
+        self.write('knowledge_refresh',ref=a)
+        expected=self.read(a)
+        timeline=self.worker(dict(mode='knowledge_timeline'))
+        snap=Path(api.backup(self.c,self.home)['output'])
+        before=hashlib.sha256((self.home/'LifeLog.sqlite3').read_bytes()).hexdigest()
+        dest=self.home.parent/'independent-knowledge-fixture'
+        api.restore(snap,dest)
+        self.assertEqual(hashlib.sha256((self.home/'LifeLog.sqlite3').read_bytes()).hexdigest(),before)
+        self.home=dest
+        self.assertEqual(self.read(a)['understanding'],expected['understanding'])
+        self.assertEqual(self.worker(dict(mode='knowledge_timeline'))['items'],timeline['items'])
 
     def test_revision_hides_stale_projection_and_persists_history_without_leaks(self):
         ref=self.item('note','主题：合成研究\n我决定今天复盘。')

@@ -1065,7 +1065,7 @@ private struct ProcessingCenter:View {
             Text(!log.tracking || log.paused || log.isExcluded("Dia") ? "应用采集已暂停或 Dia 被排除" : dia.status).font(.caption).foregroundStyle(.secondary)
         }
         Divider()
-        Text("网站时长 · "+dayKey(date)).font(.caption)
+        Text("Dia 样本累计（未合并重叠） · "+dayKey(date)).font(.caption)
         if let d=data,d.day==dayKey(date) {
             if d.web.isEmpty {Text("当天暂无已入库的网站记录").foregroundStyle(.secondary)}
             ForEach(d.web,id:\.host){ site in

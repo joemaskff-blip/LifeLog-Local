@@ -37,6 +37,8 @@ extension Worker {
             events.append(Event("open","Books",time:t))
             events.append(Event("close","Books",time:t+m*60_000))
         }
+        let web=Int(first.timeIntervalSince1970*1000)+10*3_600_000+5*60_000
+        events.append(Event("web","www.example.invalid","合成采样\n前台采样 15000 ms",time:web))
         try save(events)
         let fixture=try dashboard(ResearchDashboardStore.values(from:first,through:last,category:nil,device:nil))
         guard fixture.days.count==7,fixture.totals.observed_ms==21_480_000,fixture.coverage.days_unknown>=1,
@@ -105,6 +107,15 @@ extension Worker {
         guard study.theme_timeline.records.count==6 else{throw Failure(message:"原生主题回查缺少 6 条合成依据")}
         try sampleImage(ScrollView{ResearchThemeCards(theme:study.theme_timeline)},title:"个人行为研究",
                         at:dest.appendingPathComponent("Study-Dark.png"),dark:true)
+        let profileQuery=ResearchDashboardStore.values(from:first,through:last,category:nil,device:nil)
+            .merging(["distribution":true]){_,next in next}
+        let profile=try dashboard(profileQuery)
+        guard let distribution=profile.distribution,distribution.websites.first?.observed_ms==15_000,
+              distribution.hours.first(where:{$0.hour==0})?.observed_ms==nil,
+              profile.totals.observed_ms==fixture.totals.observed_ms
+           else{throw Failure(message:"原生分布未保留网站采样证据或重复累计前台时长")}
+        try sampleImage(ResearchDistributionPanel(value:distribution,expanded:true),title:"活动时段与数据来源",
+                        at:dest.appendingPathComponent("Distribution-Light.png"),dark:false)
         print("PASS · SwiftUI 合成截图、日期下钻、原件回查与未覆盖状态")
     }
 

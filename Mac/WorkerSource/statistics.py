@@ -223,9 +223,43 @@ def dimension_add(bank, name,api,sessions,points,bases=None):
     item['bases'].update(bases or set())
 
 
-def span(con,api,first,last,category,device,limit,write=False,provenance=None,content_limit=0):
+def website_windows(con,api,points,lower=0,upper=24,domain=None):
+    """Verified Dia sample metadata only; never return web body."""
+    accepted={x['id']:x for x in points if x['kind']=='web' and x['time_observed']}
+    keys=list(accepted)
+    for start in range(0,len(keys),256):
+        batch=keys[start:start+256]
+        for rid,app,body in con.execute("SELECT id,app,body FROM items WHERE id IN ("+
+                                      ','.join('?' for _ in batch)+")",batch):
+            host=app.casefold().removeprefix('www.')
+            if (not re.fullmatch(r'(?:[a-z0-9-]+[.])+[a-z0-9-]+',host)
+                    or (domain and host!=domain.casefold().removeprefix('www.'))):continue
+            marker=re.search(r'\n前台采样 (\d{1,6}) ms$',body or '')
+            if not marker or not 0<int(marker[1])<=72000:continue
+            point=accepted[rid]
+            midnight=api.bounds(point['day'])[0]
+            a=max(point['start_ms'],midnight+lower*3600000)
+            b=min(point['start_ms']+int(marker[1]),midnight+upper*3600000)
+            if a<b:yield host,dict(start_ms=a,end_ms=b,refs=[rid])
+
+
+def add_distribution(target,key,api,windows):
+    if not windows:return
+    ds=duration(api,windows)
+    old=target.setdefault(key,dict(observed_ms=0,refs=[]))
+    old['observed_ms']+=ds
+    if len(old['refs'])<8:
+        for w in windows:
+            for ref in w['refs']:
+                if ref not in old['refs']:old['refs'].append(ref)
+                if len(old['refs'])==8:break
+            if len(old['refs'])==8:break
+
+
+def span(con,api,first,last,category,device,limit,write=False,provenance=None,content_limit=0,distribution=False):
     cache=table_exists(con,'ll_stats_days')
     days=[];cats={};devs={};samples=[];content=[];refs=set()
+    app_totals={};site_totals={};hour_totals={}
     seen_ms=event_count=anomalies=unreliable=gaps=used=hits=total_samples=0
     uncertain=truncated=False
     range_n=(last-first).days+1
@@ -249,6 +283,21 @@ def span(con,api,first,last,category,device,limit,write=False,provenance=None,co
         ss=[s for s in current['sessions'] if within(s,category,device)]
         pts=[p for p in current['points'] if within(p,category,device)]
         ms=duration(api,ss)
+        if distribution:
+            apps=defaultdict(list);sites=defaultdict(list);hours=defaultdict(list)
+            midnight=api.bounds(key)[0]
+            for w in ss:
+                app=w['app'].strip()
+                if app:apps[app].append(w)
+                a,b=w['start_ms'],w['end_ms']
+                while a<b:
+                    hour=(a-midnight)//3600000
+                    end=min(b,midnight+(hour+1)*3600000)
+                    if 0<=hour<24:hours[hour].append(dict(start_ms=a,end_ms=end,refs=w['refs']))
+                    a=end
+            for host,w in website_windows(con,api,pts):sites[host].append(w)
+            for groups,total in ((apps,app_totals),(sites,site_totals),(hours,hour_totals)):
+                for name,windows in groups.items():add_distribution(total,name,api,windows)
         seen_ms+=ms or 0
         event_count+=len(pts)
         refs.update(tuple(x['refs']) for x in ss)
@@ -290,12 +339,20 @@ def span(con,api,first,last,category,device,limit,write=False,provenance=None,co
                    for name in CATEGORIES if name in cats]
     device_rows=[dict(device=name,observed_ms=d['observed_ms'],intervals=len(d['ids']),events=d['events'])
                  for name,d in sorted(devs.items())]
+    details=None
+    if distribution:
+        def top(bank):
+            return [dict(name=name,**obj) for name,obj in
+                    sorted(bank.items(),key=lambda x:(-x[1]['observed_ms'],x[0]))[:24]]
+        details=dict(applications=top(app_totals),websites=top(site_totals),
+                     hours=[dict(hour=h,**hour_totals.get(h,dict(observed_ms=None,refs=[]))) for h in range(24)],
+                     basis='observed_only_dimensions_overlap')
     return dict(version=VERSION,mode='dashboard',range=dict(**{'from':str(first),'through':str(last)},timezone=TIMEZONE),
                 coverage=dict(status='unknown' if unknown==range_n else 'partial' if unknown or partial or truncated else 'observed',
                               days_with_evidence=range_n-unknown,days_unknown=unknown,days_partial=partial,
                               anomalies=anomalies,excluded_uncertain_intervals=unreliable,recorded_gaps=gaps,unknown_minutes=None),
                 totals=dict(observed_ms=use_ms,observed_intervals=len(refs),events=event_count),
-                days=days,categories=category_rows,devices=device_rows,evidence=samples,content_samples=content,truncated=truncated,
+                days=days,categories=category_rows,devices=device_rows,evidence=samples,content_samples=content,distribution=details,truncated=truncated,
                 evidence_truncated=total_samples>len(samples) if limit else False,
                 quality=dict(cache_hits=hits,rows_examined=used,duration_basis='observed_foreground_union',
                   attention_measured=False,coverage_proven=False,timezone_basis='fixed_utc_plus_08_no_dst',
@@ -427,6 +484,8 @@ def run(con,home,api,payload):
     period=payload.get('period','custom') if mode=='report' else 'custom'
     compare=payload.get('compare',True) if mode=='report' else False
     content=payload.get('include_content',False)
+    details=payload.get('distribution',False)
+    if type(details) is not bool or (details and mode!='dashboard'):raise ValueError('仅仪表盘支持活动维度')
     if type(content) is not bool or (content and mode!='report'):
         raise ValueError('仅本机报告可明确请求内容样本')
     if period not in PERIODS or type(compare) is not bool:raise ValueError('报告请求无效')
@@ -445,7 +504,7 @@ def run(con,home,api,payload):
     if owned:con.execute('BEGIN IMMEDIATE' if mode=='refresh' else 'BEGIN')
     try:
         if mode=='refresh':setup_cache(con)
-        out=span(con,api,first,last,category,device,limit,write=mode=='refresh',content_limit=min(limit,24) if content else 0)
+        out=span(con,api,first,last,category,device,limit,write=mode=='refresh',content_limit=min(limit,24) if content else 0,distribution=details)
         out['mode']=mode
         if mode=='report':
             out['period']=period

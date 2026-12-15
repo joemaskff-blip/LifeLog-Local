@@ -161,17 +161,8 @@ def run(c,home,api,stats,comparison,p,block,clip):
     local='本机确定性查询 · '+scope
     if p['kind']=='sites':
         # Dia records sample starting time and exact wall duration, separate from foreground app totals.
-        point_map={x['id']:x for x in points if x['kind']=='web' and x['time_observed']}
-        ids=list(point_map)
-        for i in range(0,len(ids),300):
-            chunk=ids[i:i+300]
-            for rid,app,body in c.execute("SELECT id,app,body FROM items WHERE id IN ("+','.join('?' for _ in chunk)+")",chunk):
-                row=point_map[rid]
-                if p['domain'] and norm(app).removeprefix('www.')!=norm(p['domain']).removeprefix('www.'):continue
-                m=re.search(r'\n前台采样 (\d{1,6}) ms$',body)
-                if not m or not 0<int(m[1])<=72000:continue
-                a=row['start_ms']; midnight=api.bounds(row['day'])[0];b=min(a+int(m[1]),midnight+maxs*3600000)
-                if b>a:site_bank[norm(app).removeprefix('www.')].append((a,b,[rid]))
+        for host,w in stats.website_windows(c,api,points,mins,maxs,p['domain']):
+            site_bank[host].append((w['start_ms'],w['end_ms'],w['refs']))
         for name,windows in sorted(site_bank.items(),key=lambda z:(-calculated(by_day(z[1])),z[0]))[:6]:
             add(name,'浏览器前台采样约 '+render_ms(calculated(by_day(windows))),
                 [r for a,b,ids in windows for r in ids],'网站观测，不等于阅读或理解',{'observed_ms':calculated(by_day(windows))})
