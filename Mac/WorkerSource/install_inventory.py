@@ -96,23 +96,23 @@ def seal(path, verified_current=False):
     digest = hashlib.sha256()
     # Bundled runtime is recognized only for the standard, currently running
     # package which is never moved by this tool. Older unknown app layouts stay read-only.
-    frameworks = set()
+    runtime_dir = set()
     if verified_current:
-        fdir = path / "Contents/Frameworks"
+        fdir = path / "Contents/Resources/Python"
         if os.path.lexists(fdir):
-            with directory(fdir) as fd, directory(fdir / "Python") as runtime, directory(fdir / "Python/bin") as binfd:
-                if os.listdir(fd) != ["Python"] or not (regular(binfd,"python3.11",os.fstat(fd).st_dev).st_mode & 0o111):
+            with directory(fdir) as runtime, directory(fdir / "bin") as binfd:
+                if not (regular(binfd,"python3.11",os.fstat(runtime).st_dev).st_mode & 0o111):
                     raise Refused("候选版运行时位置或结构异常。")
-                digest.update(repr(tuple(identity(os.fstat(x)) for x in (fd,runtime,binfd))).encode())
-            frameworks = {"Frameworks"}
+                digest.update(repr(tuple(identity(os.fstat(x)) for x in (runtime,binfd))).encode())
+            runtime_dir = {"Python"}
     with directory(path) as root:
         device = os.fstat(root).st_dev
         for sub, directories, files, required in (
             ("", {"Contents"}, set(), set()),
-            ("Contents", {"Resources", "MacOS", "_CodeSignature"} | frameworks, {"Info.plist"}, {"Info.plist"}),
+            ("Contents", {"Resources", "MacOS", "_CodeSignature"}, {"Info.plist"}, {"Info.plist"}),
             ("Contents/MacOS", set(), {"LifeLog"}, {"LifeLog"}),
             ("Contents/_CodeSignature", set(), {"CodeResources"}, {"CodeResources"}),
-            ("Contents/Resources", set(), RESOURCES, {"lifelog.py"}),
+            ("Contents/Resources", runtime_dir, RESOURCES, {"lifelog.py"}),
         ):
             with directory(path / sub) as fd:
                 here = os.fstat(fd)

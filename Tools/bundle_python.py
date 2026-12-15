@@ -22,7 +22,7 @@ MAX_ARCHIVE = 28 * 1024 * 1024
 MAX_RUNTIME = 68 * 1024 * 1024
 ROOT = Path(__file__).resolve().parents[1]
 LICENSES = ROOT / "Mac" / "RuntimeLicenses"
-PAYLOAD = Path("Contents/Frameworks/Python")
+PAYLOAD = Path("Contents/Resources/Python")
 EXE = Path("bin/python3.11")
 MACHO = {b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe",
          b"\xbe\xba\xfe\xca", b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca"}
@@ -115,6 +115,20 @@ def verify_runtime(app):
             "missing signed bundled-runtime declaration")
     require(python.is_file() and not python.is_symlink(), "invalid bundled executable")
     require((runtime / "Notices/LICENSE.cpython.txt").is_file(), "missing component license")
+    # A relocatable Python distribution includes data and executable modules
+    # together. The outer bundle seals it as resources; explicitly verify
+    # every nested native signature as well, before running the interpreter.
+    verified = set()
+    for item in sorted(runtime.rglob("*")):
+        if not item.is_file():
+            continue
+        with item.open("rb") as handle:
+            if handle.read(4) not in MACHO:
+                continue
+        subprocess.run(["/usr/bin/codesign", "--verify", "--strict", item], check=True, timeout=30)
+        verified.add(item.relative_to(runtime))
+    require(EXE in verified and Path("lib/libpython3.11.dylib") in verified,
+            "missing verified nested runtime signatures")
     with tempfile.TemporaryDirectory(prefix="lifelog-python-smoke-") as d:
         env = {"PATH": "/usr/bin:/bin", "HOME": d, "TMPDIR": d, "LC_ALL": "C"}
         smoke = '''
@@ -140,7 +154,7 @@ def build(app):
     target = app / PAYLOAD
     require(not os.path.lexists(target), "development or candidate app folder is dirty; use a fresh checkout")
     target.parent.mkdir(exist_ok=True)
-    require(not target.parent.is_symlink(), "unexpected Frameworks link")
+    require(not target.parent.is_symlink(), "unexpected Resources link")
     with tempfile.TemporaryDirectory(prefix="lifelog-python-build-", dir=target.parent) as temp:
         stage = Path(temp)
         archive = stage / "python.tar.gz"

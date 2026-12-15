@@ -62,7 +62,7 @@ jobs:
             test "$(plutil -extract CFBundleIdentifier raw LifeLog.app/Contents/Info.plist)" = local.personal.LifeLog
             test "$(plutil -extract LifeLogBundledPython raw LifeLog.app/Contents/Info.plist)" = true
             bundled=$(LifeLog.app/Contents/MacOS/LifeLog --runtime-path)
-            test "$bundled" = "$(pwd -P)/LifeLog.app/Contents/Frameworks/Python/bin/python3.11"
+            test "$bundled" = "$(pwd -P)/LifeLog.app/Contents/Resources/Python/bin/python3.11"
             env -i PATH=/usr/bin:/bin "$bundled" -IB -c 'import ctypes, hashlib, sqlite3, ssl; assert sqlite3.connect(":memory:").execute("SELECT 35").fetchone()[0] == 35'
             python3 -IB -c 'import pathlib,runpy; print(runpy.run_path("WorkerSource/install_inventory.py")["canonical"](pathlib.Path("LifeLog.app").resolve(), verified_current=True))'
           fi

@@ -114,7 +114,7 @@ class InstallLifecycle(unittest.TestCase):
         self.assertIsNone(self.ticket())
 
     def test_current_bundled_runtime_never_extends_old_move_allowlist(self):
-        stem = "Contents/Frameworks/Python/bin"
+        stem = "Contents/Resources/Python/bin"
         current = self.keep / stem
         current.mkdir(parents=True)
         (current / "python3.11").write_bytes(b"synthetic bundled executable")

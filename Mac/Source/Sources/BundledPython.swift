@@ -9,7 +9,7 @@ enum BundledPython {
             return URL(fileURLWithPath:"/usr/bin/python3")
         }
         let root=bundle.bundleURL.resolvingSymlinksInPath()
-        let relative="Contents/Frameworks/Python/bin/python3.11"
+        let relative="Contents/Resources/Python/bin/python3.11"
         let expected=root.appendingPathComponent(relative)
         let measured=expected.resolvingSymlinksInPath()
         guard measured.path == expected.path,

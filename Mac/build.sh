@@ -5,7 +5,7 @@ swiftc -module-cache-path "${TMPDIR:-/tmp}/LifeLog070-cache-$UID" -swift-version
 # checksum-verified Python and never relies on Apple's developer-tools stub.
 case "${LIFELOG_BUNDLE_PYTHON:-0}" in
   1) python3 -IB ../Tools/bundle_python.py build LifeLog.app ;;
-  0) if [[ -e LifeLog.app/Contents/Frameworks/Python || -L LifeLog.app/Contents/Frameworks/Python ]]; then
+  0) if [[ -e LifeLog.app/Contents/Resources/Python || -L LifeLog.app/Contents/Resources/Python ]]; then
        echo "Use a fresh development build directory; a candidate runtime is already present." >&2
        exit 1
      fi ;;
