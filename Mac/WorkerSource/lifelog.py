@@ -1321,7 +1321,7 @@ def sealed(con,home,secret):
 
 def research_worker(name):
     # Fixed internal names only; a request never supplies an import or file path.
-    if name not in ('statistics','research','memory','comparison','period_reports'):raise ValueError("未知统计模块")
+    if name not in ('statistics','research','memory','comparison','period_reports','understandings'):raise ValueError("未知统计模块")
     spec=importlib.util.spec_from_file_location('_ll_research_'+name,Path(__file__).with_name(name+'.py'))
     module=importlib.util.module_from_spec(spec)
     sys.modules[spec.name]=module
@@ -1349,7 +1349,7 @@ def research_request(home,args):
     if incomplete(home) or target.is_symlink() or not target.is_file():
         raise ValueError("资料库未就绪，无法读取活动统计")
     api=sys.modules[__name__]
-    write=mode in ('refresh','publish','report_tick','report_retry') if args.cmd=='statistics' else mode in ('commit','attest')
+    write=mode in ('refresh','publish','report_tick','report_retry','knowledge_refresh','knowledge_alias') if args.cmd=='statistics' else mode in ('commit','attest')
     if write and not args.vault_id:
         raise ValueError("保存研究或派生缓存需要已解锁的加密资料库")
     manager=database(home) if write else contextlib.closing(sqlite3.connect(target.as_uri()+"?mode=ro",uri=True,timeout=2))
@@ -1362,13 +1362,14 @@ def research_request(home,args):
             con.execute("BEGIN")
         if con.execute("PRAGMA user_version").fetchone()[0]!=3:
             raise ValueError("当前资料库版本不支持研究")
-        if args.cmd=='research-study':
-            return research_worker('research').run(con,home,args,payload,api)
-        module=research_worker('statistics')
         fences=visibility_module()
         start=fences.current(con) if not write else None
         revision=fences.content(con) if start is not None else None
-        value=statistics_value(con,module,home,api,args,payload)
+        if args.cmd=='research-study':
+            value=research_worker('research').run(con,home,args,payload,api)
+        else:
+            module=research_worker('statistics')
+            value=statistics_value(con,module,home,api,args,payload)
     if not write:
         final=fences.fresh(target)
         # Detached synthetic/legacy fixtures may have no installed fence yet;
@@ -1382,6 +1383,8 @@ def research_request(home,args):
 
 def statistics_value(con,module,home,api,args,payload):
     mode=payload['mode']
+    if mode in ('understand_source','knowledge_refresh','knowledge_timeline','knowledge_alias','knowledge_episode'):
+        return research_worker('understandings').run(con,home,api,module,payload)
     if mode=='comparison':
         return research_worker('comparison').dashboard_pair(con,home,api,module,payload)
     if mode=='source':
@@ -1502,13 +1505,19 @@ def run(args):
             if args.cmd=="center" and args.item:
                 a,b=bounds(args.day)
                 row=con.execute("SELECT body,digest,ext,kind FROM items WHERE id=? AND at>=? AND at<?",(args.item,a,b)).fetchone()
-                if not row:raise ValueError("当日无此记录")
+                stamp=visibility_module().current(con)
+                if not row or stamp is None or not module.archive_sources_visible(con,[args.item]):
+                    raise ValueError("当日没有可显示的来源")
                 text=row["body"]
                 if row["kind"] in ("image","voice"):
                     found=con.execute("SELECT payload FROM local_media WHERE hash=? AND kind=? AND state='done'",(row['digest'],row['kind'])).fetchone()
                     if found:text=json.loads(found[0]).get('text','')
-                return dict(text=text[:40000],truncated=len(text)>40000)
-            if args.cmd=="center":return module.center(con,home,sys.modules[__name__],args.day)
+                return dict(text=text[:40000],truncated=len(text)>40000,_privacy=stamp)
+            if args.cmd=="center":
+                stamp=visibility_module().current(con)
+                out=module.center(con,home,sys.modules[__name__],args.day)
+                out["_privacy"]=stamp
+                return out
             return module.run(con,home,sys.modules[__name__],args)
         if args.cmd=="decide":
             if not inbox:raise ValueError("请接入原收件目录")

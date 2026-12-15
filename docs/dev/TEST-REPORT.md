@@ -41,3 +41,6 @@ See [model measurements and limits](CP27-MODELS.md). The five-year synthetic wor
 
 CP30 native integration checkpoint: exact first candidate native job ran and identified a Swift tokenization error around the save-panel enum comparison. Linux passed. This follow-up adds the required whitespace and reruns the full workflow on a new candidate head. Do not infer native success from previous runners.
 The second candidate native job compiled further and found the historical report exception handler's local Swift `error` binding shadowing the UI error string. The third snapshot qualifies the UI property. Independently, the second attempt macOS 15 runner compiled and executed all 116 compatibility tests, then failed its encryption smoke check safely. No fail-open downgrade was made.
+
+## CP31—CP35 integrated checks
+Run `unshare -Urn bash Tools/check_local_acceptance.sh` from an isolated Linux runner, and `python3 -IB -m unittest discover -s Tests -v` for the compatibility line. The CP31 oracle is a 100-case numerical scope matrix, not a free-form answer benchmark. `unshare -Urn python3 -B Tools/bench_cp30_r1_reports.py` measures local Linux synthetic report load only. Device/build, independent cases, legacy scope and model limitations: [CP35 acceptance](CP35-INTELLIGENCE-ACCEPTANCE.md).

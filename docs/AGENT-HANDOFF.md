@@ -53,3 +53,6 @@ Use `development/cp26-30-final-candidate` and the exact artifact SHA. Read `docs
 
 ### CP30-R1 bounded candidate
 Use the same candidate branch, but verify the exact new head and build **0.30.0 (30002)**. The earlier 30001 artifact is only a baseline. Start with [the focused operator/independent-review checklist](dev/CP30-R1-ACCEPTANCE.md) and the per-SHA evidence JSON inside the candidate artifact. An old failed or passed macOS job must not substitute for the new exact run. Stop after candidate review; do not merge or publish.
+
+### CP31–CP35 intelligence candidate
+Use the exact head of `development/cp31-35-intelligence-engine`. Read [the current acceptance and risk matrix](dev/CP35-INTELLIGENCE-ACCEPTANCE.md) and the tested build receipt. The main path is now local deterministic statistics and bounded evidence selection; real new model benchmarks, long-horizon semantic conclusions, and physical upgrade/idle cases are not claimed. Do not copy real data into any lab, merge main, or release 1.0.

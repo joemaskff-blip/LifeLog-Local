@@ -23,7 +23,7 @@ ZONE = dt.timezone(dt.timedelta(hours=8))
 ID = re.compile(r"[a-f0-9]{32}\Z")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 CORE = {"title","metric","axis","design","start_day","end_day","direction","min_effect"}
-OPTIONAL = {"category","device","exposure_metric","exposure_threshold","exposure_category","exposure_device","protocol_note"}
+OPTIONAL = {"category","device","exposure_metric","exposure_threshold","exposure_category","exposure_device","protocol_note","research_question","counterexample_condition","competing_explanation"}
 CAVEATS = {
     "observational": (
         "Observed differences are descriptive associations, not evidence that one behavior caused another.",
@@ -97,7 +97,8 @@ def plan(value,clock):
                 min_effect=number(value["min_effect"],METRICS[metric],positive=True))
     for key in ("category","device","exposure_category","exposure_device"):
         if value.get(key) is not None:result[key]=label(value[key],80)
-    if value.get("protocol_note") is not None:result["protocol_note"]=label(value["protocol_note"],240)
+    for key in ("protocol_note","research_question","counterexample_condition","competing_explanation"):
+        if value.get(key) is not None:result[key]=label(value[key],240)
     exposure=value.get("exposure_metric")
     if axis=="paired" and design=="observational":
         require(isinstance(exposure,str) and exposure in METRICS,"观察配对需要前一天已记录的暴露指标")
@@ -263,7 +264,7 @@ def statistic(study,pairs,clock,load):
     today=now_day(clock)
     base=dict(status="pending",history_locked=True,total_pairs=len(pairs),observed_pairs=None,
               missing_pairs=None,effect=None,expected_direction_count=None,opposite_direction_count=None,
-              neutral_count=None,refs=[],evidence_sha256=None,coverage_imbalance=None,scope_days=0,
+              neutral_count=None,refs=[],pair_audit=[],evidence_sha256=None,coverage_imbalance=None,scope_days=0,
               verified_adherence=None,threshold=study["min_effect"],causal_claim=False,input_truncated=False,source="cp21_observed_day_metrics",
               caveats=list(CAVEATS[study["design"]]+BOUNDARIES))
     # Avoid optional early stopping/p-hacking: no outcome read before the
@@ -285,6 +286,9 @@ def statistic(study,pairs,clock,load):
     contrasts=[]
     provenance=[]
     unknown=0
+    audit=[]
+    expected=1 if study["direction"]=="increase" else -1
+    margin=study["min_effect"]
     for a,b in pairs:
         if lagged:
             xa=(day(a)-dt.timedelta(days=1)).isoformat()
@@ -294,35 +298,47 @@ def statistic(study,pairs,clock,load):
             t=study["exposure_threshold"]
             if va is None or vb is None or (va>t)==(vb>t):
                 unknown+=1
+                audit.append(dict(baseline_day=a,comparison_day=b,exposure_days=[xa,xb],
+                                  exposure_values=[va,vb],verdict="exposure_unresolved",difference=None))
                 continue
             if va>t:
                 a,b=b,a
                 xa,xb=xb,xa
+                va,vb=vb,va
             source_days=[xa,xb]
+            values=[va,vb]
         else:
             source_days=[]
+            values=[]
         x,y=outcome.get(a,{}).get("value"),outcome.get(b,{}).get("value")
         control+=int(x is not None)
         compare+=int(y is not None)
+        row=dict(baseline_day=a,comparison_day=b,exposure_days=source_days,
+                 exposure_values=values,baseline_value=x,comparison_value=y,
+                 baseline_coverage=outcome.get(a,{}).get("status","unknown"),
+                 comparison_coverage=outcome.get(b,{}).get("status","unknown"))
         if x is None or y is None:
+            audit.append(dict(row,verdict="outcome_missing",difference=None))
             continue
         difference=y-x
+        signed=difference*expected
+        verdict="supports" if signed>=margin else "counterexample" if signed<=-margin else "below_threshold"
+        audit.append(dict(row,verdict=verdict,difference=round(difference,6)))
         contrasts.append(difference)
         provenance.append(dict(baseline_day=a,comparison_day=b,exposure_days=source_days))
     n=len(contrasts)
     imbalance=abs(control-compare)/len(pairs)
     base.update(observed_pairs=n,missing_pairs=len(pairs)-n,refs=provenance,
+                pair_audit=[] if clipped else audit,
                 evidence_sha256=sha(dict(outcome=outcome,exposure=exposure)),
                 coverage_imbalance=round(imbalance,4),unresolved_exposure_pairs=unknown,
                 status="insufficient_evidence",input_truncated=clipped)
     if clipped or n<MIN_PAIRS or n/len(pairs)<MIN_COVERAGE or imbalance>MAX_COVERAGE_GAP:
         return base
-    expected=1 if study["direction"]=="increase" else -1
     positive=sum(d*expected>0 for d in contrasts)
     negative=sum(d*expected<0 for d in contrasts)
     ordered=sorted(contrasts)
     median=float((ordered[(n-1)//2]+ordered[n//2])/2)
-    margin=study["min_effect"]
     status="inconclusive"
     if median*expected>=margin and positive/n>=MIN_CONCORDANCE:
         status="supports_direction"
@@ -346,6 +362,14 @@ def stats_module():
         del sys.modules[name]
         raise
     return candidate
+
+
+def observation_module():
+    path=Path(__file__).resolve().with_name("research_observations.py")
+    spec=importlib.util.spec_from_file_location("_lifelog_research_observations",path)
+    module=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def dashboard_loader(con,home,api):
@@ -412,6 +436,11 @@ def run(con,home,args,payload,api):
     if mode=="example":
         require(set(payload)=={"mode"})
         return finite_examples()
+    if mode in ("theme_timeline","event_windows"):
+        module=observation_module()
+        stats=stats_module()
+        fn=module.timeline if mode=="theme_timeline" else module.windows
+        return {mode:fn(con,api,stats,payload)}
     if mode=="analyze":
         require(set(payload)=={"mode","study_id"} and isinstance(payload["study_id"],str)
                 and ID.fullmatch(payload["study_id"]))

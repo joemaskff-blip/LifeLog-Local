@@ -438,7 +438,9 @@ def similar(home,api,root):
     rows=[]
     for f in sorted(root.glob('????-??-??.json'),reverse=True)[:3]:
         if f.is_symlink() or f.stat().st_size>16<<20:continue
-        for item in reversed(read_day(root,f.stem).get('extracts',[])):
+        doc=read_day(root,f.stem)
+        if not current_archive_policy(root,doc):continue
+        for item in reversed(doc.get('extracts',[])):
             if len(item['excerpt'])>=8:rows.append(item)
             if len(rows)==32:break
         if len(rows)==32:break
@@ -454,6 +456,38 @@ def similar(home,api,root):
         for i,j,score in json.loads(result.stdout):
             pairs.append(dict(first=rows[i],second=rows[j],score=score))
     save(root,path.name,encode(dict(key=key,count=len(rows),at=api.string_at(api.now()),pairs=pairs)).encode())
+
+def archive_sources_visible(c,refs):
+    """Derived extracts are not allowed to keep a hidden or superseded source."""
+    if not refs:return True
+    if len(refs)>100000 or any(not isinstance(i,str) or len(i)>100 for i in refs):return False
+    ids=list(dict.fromkeys(refs))
+    review=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ll_review'").fetchone()
+    for start in range(0,len(ids),256):
+        piece=ids[start:start+256]
+        values=c.execute(("SELECT i.flags,r.state FROM items i LEFT JOIN ll_review r ON r.id=i.id"
+                          if review else "SELECT i.flags,'' FROM items i")+" WHERE i.id IN ("+
+                         ",".join("?" for _ in piece)+")",piece).fetchall()
+        if len(values)!=len(piece) or any(v[1] in ('隐藏','排除','纠正') or any(
+              tag in (v[0] or '').replace('拍摄时间待核实','') for tag in
+              ('待审核','待审','待核','隔离','内容变更','待确认')) for v in values):
+            return False
+    return True
+
+
+def archive_document_visible(c,doc):
+    return archive_sources_visible(c,[row.get('id') for key in ('events','external_endpoints')
+                                     for row in doc.get(key,[]) if isinstance(row,dict)])
+
+
+def current_archive_policy(root,doc):
+    target=root.parent/'LifeLog.sqlite3'
+    if not target.is_file() or target.is_symlink():return False
+    with contextlib.closing(sqlite3.connect(target.absolute().as_uri()+'?mode=ro',uri=True,timeout=2)) as c:
+        c.execute('PRAGMA query_only=ON')
+        c.execute('BEGIN')
+        return archive_document_visible(c,doc)
+
 
 def center(c,home,api,day):
     a,b=api.bounds(day)
@@ -478,7 +512,16 @@ def center(c,home,api,day):
         phone=c.execute("select count(*) from items where device='iPhone'").fetchone()[0],
         sites=c.execute("select count(*) from items where kind='web'").fetchone()[0],
         articles=c.execute("select count(*) from items where kind='article'").fetchone()[0])
-    return dict(storage=storage,brief=brief_status(home/'Daily',day),modelError=(home/'Daily'/'Related.error').exists(),day=day,records=count('items'),days=count('journal_index'),dirty=count('journal_dirty')+count('journal_work'),
+    brief=brief_status(home/'Daily',day)
+    if not archive_document_visible(c,read_day(home/'Daily',day)):
+        brief.update(text='',outline=None,parts=[],links=[],articles=0,coverage=0,processed=0,batches=0,
+                     status='已有来源变更；旧摘要和摘录已停止显示，请回查当前允许的周期报告。',stale=True)
+    elif brief['stale']:
+        brief['text']=''
+    if related:
+        related=dict(related,pairs=[pair for pair in related.get('pairs',[]) if archive_sources_visible(c,
+                     [pair.get(k,{}).get('id') for k in ('first','second')])])
+    return dict(storage=storage,brief=brief,modelError=(home/'Daily'/'Related.error').exists(),day=day,records=count('items'),days=count('journal_index'),dirty=count('journal_dirty')+count('journal_work'),
                 done=media.get('done',0),empty=media.get('no_text',0),failed=media.get('failed',0),
                 pending=max(0,total-sum(media.values())),web=web[:12],related=related)
 
@@ -653,6 +696,9 @@ def generate(root,day,api,background):
     if not doc:
         if not background:save(root,error.name,encode(dict(status='当天暂无可读档案')).encode())
         return
+    if not current_archive_policy(root,doc):
+        if not background:save(root,error.name,encode(dict(status='来源可见性变更，旧档案不送模型')).encode())
+        return
     key,facts,nodes=layers.plan(doc)
     generation=model_generation()
     key=review_key(doc,key,generation)
@@ -665,12 +711,15 @@ def generate(root,day,api,background):
             calls=0
             def call(data):
                 nonlocal calls
+                if not current_archive_policy(root,doc):raise ValueError('source visibility changed')
                 if calls and (background or calls>=5 or time.monotonic()-started>=45):raise YieldJob()
                 calls+=1
                 return infer(root,data,background)
             def checkpoint(values):
+                if not current_archive_policy(root,doc):raise ValueError('source visibility changed')
                 save(root,steps.name,encode(values).encode())
             text,parts,_=layers.compile_day(doc,cache,call,checkpoint,generation=generation)
+            if not current_archive_policy(root,doc):raise ValueError('source visibility changed')
             if model_generation()!=generation:
                 raise ValueError('model generation changed during review')
             if review_key(read_day(root,day),layers.plan(doc)[0],generation)!=key:

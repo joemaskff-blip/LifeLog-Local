@@ -36,7 +36,7 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(c.execute('select state from ll_review').fetchone()[0],'排除')
  def test_intents(self):
     api.maclog(self.c,[make('note','我打算学习绘画'),make('note','我觉得星河项目很重要'),make('article','星河项目很重要'),make('open','',20),make('close','',90020)])
-    with patch.object(a.daily,'model_ready',return_value=False):
+    with patch.object(a.daily,'model_ready',return_value=False),patch.object(api,'now',return_value=api.bounds(prev.DAY)[0]+8*3600_000):
         for q,word in [('有哪些未完成的事情','绘画'),('我之前对星河项目是怎么想的','我觉得'),('我的时间花在哪里','1.5 分钟')]:
             data=self.request('ask',q=q)['turns'][0]
             self.assertIn(word,data['answer']);self.assertEqual(len(data['sources']),1)
@@ -55,7 +55,7 @@ class ChatTest(unittest.TestCase):
     self.assertEqual(self.request('search',q='星河并且测试')['count'],1)
  def test_clipped(self):
     api.maclog(self.c,[make('open','',11*3600000),make('close','',13*3600000)])
-    with patch.object(a.daily,'model_ready',return_value=False):
+    with patch.object(a.daily,'model_ready',return_value=False),patch.object(api,'now',return_value=api.bounds(prev.DAY)[0]+8*3600_000):
         r=self.request('ask',q='上午的时间花在哪里')
         self.assertIn('60.0 分钟',r['turns'][0]['answer'])
  def test_no_ocr(self):

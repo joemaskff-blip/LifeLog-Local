@@ -7,29 +7,48 @@ struct Evidence:Codable {
 struct Turn:Codable {
  let question,answer:String
  let sources:[Evidence]
+ let status:String?
 }
 struct AtlasData:Decodable {
  let blocks:[Evidence],options:[String],key:String,count:Int,turns:[Turn],model:Bool,free:Int
+ let _privacy:String?
 }
 @MainActor final class AtlasStore:ObservableObject {
  @Published var data:AtlasData?
  @Published var busy=false; @Published var error=""
  @Published var text=""
+ private var revision=0
+ func invalidate(){
+    revision+=1;data=nil;busy=false;text="";error="来源可见性变了，请重新打开或查询。"
+ }
  func load(_ reserve:Int,_ mode:String,_ key:String="",_ state:String="",_ q:String=""){
     guard !busy else{return}
     guard !Archive.shared.busy else{error="后台正在整理，完成后请重试";return}
     if mode=="review" {NotificationCenter.default.post(name:.lifeLogResearchVisibilityChanging,object:nil)}
+    let identity=Worker.vaultID
+    revision+=1
+    let ticket=revision,verify=["ask","chat","archive","new"].contains(mode)
     busy=true;MemoryStore.active+=1;error=""
     let payload=["atlas":"1","mode":mode,"key":key,"state":state,"q":q]
     MemoryStore.queue.async {
       do {
         let result=try JSONDecoder().decode(AtlasData.self,from:Worker.call("memory",["--reserve-mib",String(reserve)],input:JSONEncoder().encode(payload)))
         DispatchQueue.main.async {
-          self.data=result;self.busy=false;MemoryStore.active-=1
+          MemoryStore.active-=1
+          guard self.revision==ticket else{return}
+          guard Worker.vaultID==identity,(try? Worker.checkStore()) != nil else{self.invalidate();return}
+          if verify {
+              guard let stamp=result._privacy,ResearchPrivacy.matches(stamp) else{self.invalidate();return}
+          }
+          self.data=result;self.busy=false
           if mode=="ask" {self.text=""}
         }
       } catch {
-        DispatchQueue.main.async {self.error=error.localizedDescription;self.busy=false;MemoryStore.active-=1}
+        DispatchQueue.main.async {
+            MemoryStore.active-=1
+            guard self.revision==ticket else{return}
+            self.error=error.localizedDescription;self.busy=false
+        }
       }
     }
  }

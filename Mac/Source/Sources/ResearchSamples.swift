@@ -73,33 +73,60 @@ extension Worker {
         guard empty.coverage.status=="unknown" else{throw Failure(message:"未覆盖时段误报")}
         let app=NSApplication.shared
         app.setActivationPolicy(.prohibited)
-        let rect=NSRect(x:0,y:0,width:1040,height:850)
         for (filename,dark,data) in [("Research-Light.png",false,fixture),("Research-Dark.png",true,fixture),("Research-Unknown.png",true,empty)] {
-            let window=NSWindow(contentRect:rect,styleMask:[.borderless],backing:.buffered,defer:false)
-            window.appearance=NSAppearance(named:dark ? .darkAqua:.aqua)
-            let view=VStack(alignment:.leading,spacing:14) {
-                Text("LifeLog · 活动与研究").font(.largeTitle.bold())
-                Text("候选版本 "+(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "未知")+" · 合成记录，不是个人资料。")
-                    .font(.callout).foregroundStyle(.secondary)
-                ResearchMetricPanel(value:data,prior:filename=="Research-Dark.png" ? paired.prior:nil,fixture:true,
-                                    comparison:filename=="Research-Dark.png" ? paired.comparison:nil)
-                Spacer(minLength:0)
-            }.padding(26).frame(width:rect.width,height:rect.height,alignment:.topLeading)
-             .background(Color(white:dark ? 0.10:0.98))
-             .environment(\.colorScheme,dark ? .dark:.light)
-            let host=NSHostingView(rootView:view)
-            host.frame=rect
-            window.contentView=host
-            RunLoop.main.run(until:Date().addingTimeInterval(0.4))
-            host.layoutSubtreeIfNeeded()
-            guard let rep=host.bitmapImageRepForCachingDisplay(in:host.bounds) else{throw Failure(message:"原生图表未渲染")}
-            host.cacheDisplay(in:host.bounds,to:rep)
-            guard let png=rep.representation(using:NSBitmapImageRep.FileType.png,properties:[:]),png.count>8000 else{
-                throw Failure(message:"原生 PNG 缺失或空白")
-            }
-            try png.write(to:dest.appendingPathComponent(filename),options:Data.WritingOptions.atomic)
-            window.contentView=nil
+            try sampleImage(ResearchMetricPanel(value:data,prior:filename=="Research-Dark.png" ? paired.prior:nil,
+                                                 fixture:true,comparison:filename=="Research-Dark.png" ? paired.comparison:nil),
+                            title:"活动与研究",at:dest.appendingPathComponent(filename),dark:dark)
         }
+        let reportQuery=ResearchDashboardStore.values(from:first,through:last,category:nil,device:nil)
+            .merging(["mode":"report","period":"custom","compare":true,"include_content":true]){_,next in next}
+        let report=try JSONDecoder().decode(LLPeriodicReport.self,from:call("statistics",input:JSONSerialization.data(withJSONObject:reportQuery)))
+        guard report.totals?.observed_ms==fixture.totals.observed_ms,report.report.markdown.contains("星河项目合成记录") else{
+            throw Failure(message:"合成周期报告和本机统计或来源不一致")
+        }
+        try sampleImage(ScrollView{ReportReader(markdown:report.report.markdown,period:report.period,
+                         totals:report.totals,coverage:report.coverage,evidence:report.content_samples ?? [])},
+                        title:"周期报告",at:dest.appendingPathComponent("Report-Light.png"),dark:false)
+        try sampleImage(RuntimeStatusPanel(report:nil),title:"运行状态",at:dest.appendingPathComponent("Runtime-Dark.png"),dark:true,width:820,height:600)
+        let chatRequest=["atlas":"1","mode":"ask","key":"","state":"","q":"2026-12-01 我做了什么？请提供原始证据。"]
+        let chat=try JSONDecoder().decode(AtlasData.self,from:call("memory",input:JSONSerialization.data(withJSONObject:chatRequest)))
+        guard let turn=chat.turns.last,turn.answer.contains("32.0 分钟"),!turn.sources.isEmpty
+            else{throw Failure(message:"原生问答合成入口未产生精确的 32 分钟与原始证据")}
+        try sampleImage(ScrollView{ConversationTurnCard(t:turn)},title:"本机 AI 对话",
+                        at:dest.appendingPathComponent("Conversation-Light.png"),dark:false)
+        let textReq=["mode":"understand_source","ref":ref]
+        let detail=try JSONDecoder().decode(KnowledgeExtraction.self,from:call("statistics",input:JSONSerialization.data(withJSONObject:textReq)))
+        guard detail.extraction.text.contains("星河项目合成记录") else{throw Failure(message:"原生阅读器没有收到合成提取依据")}
+        try sampleImage(KnowledgeExtractionCard(text:detail.extraction.text,hasMore:detail.extraction.next_offset != nil),
+                        title:"长期记忆 · 依据阅读",at:dest.appendingPathComponent("Knowledge-Light.png"),dark:false)
+        struct ResearchReply:Decodable {let theme_timeline:LLTheme}
+        let themeReq=["mode":"theme_timeline","topic":"星河项目","from":dayKey(first),"through":dayKey(last)]
+        let study=try JSONDecoder().decode(ResearchReply.self,from:call("research-study",input:JSONSerialization.data(withJSONObject:themeReq)))
+        guard study.theme_timeline.records.count==6 else{throw Failure(message:"原生主题回查缺少 6 条合成依据")}
+        try sampleImage(ScrollView{ResearchThemeCards(theme:study.theme_timeline)},title:"个人行为研究",
+                        at:dest.appendingPathComponent("Study-Dark.png"),dark:true)
         print("PASS · SwiftUI 合成截图、日期下钻、原件回查与未覆盖状态")
+    }
+
+    @MainActor static func sampleImage<V:View>(_ content:V,title:String,at output:URL,dark:Bool,width:CGFloat=1040,height:CGFloat=850)throws {
+        let rect=NSRect(x:0,y:0,width:width,height:height)
+        let window=NSWindow(contentRect:rect,styleMask:[.borderless],backing:.buffered,defer:false)
+        window.appearance=NSAppearance(named:dark ? .darkAqua:.aqua)
+        let view=VStack(alignment:.leading,spacing:14) {
+            Text("LifeLog · "+title).font(.largeTitle.bold())
+            Text("候选版本 "+RuntimeIdentity.version+" · 合成记录，不是个人资料。")
+                .font(.callout).foregroundStyle(.secondary)
+            content
+            Spacer(minLength:0)
+        }.padding(26).frame(width:width,height:height,alignment:.topLeading)
+         .background(Color(white:dark ? 0.10:0.98)).environment(\.colorScheme,dark ? .dark:.light)
+        let host=NSHostingView(rootView:view)
+        host.frame=rect;window.contentView=host
+        RunLoop.main.run(until:Date().addingTimeInterval(0.4));host.layoutSubtreeIfNeeded()
+        guard let rep=host.bitmapImageRepForCachingDisplay(in:host.bounds) else{throw Failure(message:"原生页面未渲染")}
+        host.cacheDisplay(in:host.bounds,to:rep)
+        guard let png=rep.representation(using:NSBitmapImageRep.FileType.png,properties:[:]),png.count>8000
+            else{throw Failure(message:"原生 PNG 缺失或空白")}
+        try png.write(to:output,options:Data.WritingOptions.atomic);window.contentView=nil
     }
 }

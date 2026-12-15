@@ -377,6 +377,10 @@ struct Dashboard: View {
     private func nav(_ item:SectionID,_ hint:String="") -> some View {
         NavRow(section:item,selected:section==item,hint:hint){select(item)}
     }
+    private func navLabel(_ title:String)->some View {
+        Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            .padding(.leading,12).padding(.top,10)
+    }
     private var sidebar:some View {
         VStack(spacing:0) {
             HStack(spacing:10) {
@@ -391,11 +395,13 @@ struct Dashboard: View {
                     nav(.timeline)
                     nav(.search,"⌘ F")
                     nav(.memory)
+                    navLabel("理解与回顾")
+                    nav(.research)
+                    nav(.diary)
                     nav(.knowledge)
+                    navLabel("资料与运行")
                     let pending=log.report?.reviewCount ?? 0
                     nav(.inbox,pending>0 ? String(pending) : "")
-                    nav(.diary)
-                    nav(.research)
                     nav(.center)
                     nav(.vault)
                     if let r=log.report {
@@ -686,11 +692,15 @@ struct Dashboard: View {
             VStack(alignment:.leading,spacing:16) {
                 switch section {
                 case .memory:MemoryView(log:log)
-                case .knowledge:Knowledge(log:log)
+                case .knowledge:
+                    KnowledgeTimelinePanel()
+                    Knowledge(log:log)
                 case .inbox:inboxPage
                 case .diary:ProcessingCenter(diary:true,log:log)
                 case .research:ResearchDashboard()
-                case .center:ProcessingCenter(diary:false,log:log)
+                case .center:
+                    RuntimeStatusPanel(report:log.report)
+                    ProcessingCenter(diary:false,log:log)
                 case .vault:vaultPage
                 case .settings:settingsPage
                 default:EmptyView()
@@ -831,6 +841,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func installMenus() {
         let bar = NSMenu()
         let app = NSMenu(title:"LifeLog")
+        app.addItem(withTitle:"关于 LifeLog…",action:#selector(about),keyEquivalent:"").target=self
         app.addItem(withTitle:"采集设置…",action:#selector(settings),keyEquivalent:",").target=self
         app.addItem(.separator())
         app.addItem(withTitle:"退出并锁定 LifeLog",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q").target=NSApp
@@ -857,6 +868,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard window != nil, Worker.vaultID != nil, NSApp.modalWindow == nil else {return}
         show()
         NotificationCenter.default.post(name:name,object:log)
+    }
+    @objc func about() {
+        let alert=NSAlert()
+        alert.messageText="LifeLog \(RuntimeIdentity.version)（构建 \(RuntimeIdentity.build)）"
+        alert.informativeText=[RuntimeIdentity.location,RuntimeIdentity.commit ?? "源码版本未随包提供",RuntimeIdentity.vault].joined(separator:"\n")
+        alert.addButton(withTitle:"完成")
+        alert.runModal()
     }
     @objc func find(){openPage(.journalSearch)}
     @objc func compose(){openPage(.journalCompose)}
@@ -944,6 +962,7 @@ private struct Pipeline:Decodable {
  struct Storage:Decodable {let preview:[Preview];let objects,free,waiting,invalid,phone,sites,articles:Int;let unsupported:Int?}
  let storage:Storage
  let modelError:Bool
+ let _privacy:String?
 }
 private struct ProcessingCenter:View {
  let diary:Bool
@@ -955,17 +974,25 @@ private struct ProcessingCenter:View {
  @LLState private var reading=false
  @LLState private var failed=false
  @LLState private var date=Date()
+ @LLState private var receipt=UUID()
+ private func clear(){
+    receipt=UUID();reading=false;data=nil;failed=false
+ }
  private func reload(){
     guard !reading else{return}
     reading=true
-    let key=dayKey(date)
+    let key=dayKey(date),ticket=UUID(),identity=Worker.vaultID
+    receipt=ticket
     Worker.queue.async {
         let result=try? JSONDecoder().decode(Pipeline.self,from:Worker.call("center",["--day",key]))
         DispatchQueue.main.async {
+            guard receipt==ticket else{return}
             reading=false
             if key != dayKey(date) {reload();return}
-            failed=result==nil
-            data=result
+            guard let result,let stamp=result._privacy,Worker.vaultID==identity,ResearchPrivacy.matches(stamp) else {
+                data=nil;failed=true;return
+            }
+            failed=false;data=result
         }
     }
  }
@@ -1078,7 +1105,7 @@ private struct ProcessingCenter:View {
                 }
             } else {Text("当天尚无可读档案。").foregroundStyle(.secondary)}
             if archive.generating {ProgressView().controlSize(.small)}
-            if !b.ready {Text("请运行安装包中的「安装本地模型.command」。").foregroundStyle(.orange)}
+            if !b.ready {Text("未检测到可用的本地生成模型。统计和原文仍可阅读。").foregroundStyle(.orange)}
             if !b.status.isEmpty {Text(b.status).foregroundStyle(.secondary)}
             if !b.text.isEmpty {
                 Text(verbatim:b.text).textSelection(.enabled).lineSpacing(5)
@@ -1129,7 +1156,7 @@ private struct ProcessingCenter:View {
                         DisclosureGroup {
                             VStack(alignment:.leading,spacing:6){
                                 Text(verbatim:e.excerpt).lineSpacing(4)
-                                ForEach(e.ids,id:\.self){key in OriginalExcerpt(key:key,day:d.day)}
+                                ForEach(e.ids,id:\.self){key in OriginalExcerpt(key:key,day:d.day,privacy:d._privacy)}
                             }.textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6)
                         } label:{
                             HStack {
@@ -1222,29 +1249,36 @@ private struct ProcessingCenter:View {
         .onAppear{reload()}.onChange(of:date){_,_ in topic="全部";reload()}
         .onChange(of:archive.revision){_,_ in reload()}
         .onChange(of:log.report?.total){_,_ in reload()}
+        .researchPrivacy(data?._privacy){clear()}
+        .onDisappear{clear()}
  }
 }
 private struct OriginalExcerpt:View {
-    struct Record:Decodable {let text:String;let truncated:Bool}
+    struct Record:Decodable {let text:String;let truncated:Bool;let _privacy:String?}
     let key,day:String
+    let privacy:String?
     @LLState private var result:String?
     @LLState private var busy=false
+    @LLState private var receipt=UUID()
     var body:some View {
         VStack(alignment:.leading,spacing:5){
             Button((result==nil ? "查看来源  ":"收起来源  ")+String(key.prefix(12))){
                 if result != nil {result=nil;return}
-                busy=true
+                guard let privacy,ResearchPrivacy.matches(privacy) else{return}
+                let ticket=UUID(),identity=Worker.vaultID
+                receipt=ticket;busy=true
                 Worker.queue.async {
                     let r=try? JSONDecoder().decode(Record.self,from:Worker.call("center",["--day",day,"--item",key]))
                     DispatchQueue.main.async {
+                        guard receipt==ticket else{return}
                         busy=false
-                        if let r {
+                        if let r,r._privacy==privacy,Worker.vaultID==identity,ResearchPrivacy.matches(privacy) {
                             result=(r.text.isEmpty ? "暂无文字，请在时间线查看原件。":r.text)+(r.truncated ? "\n当前显示前四万字。":"")
                         } else {result="暂时无法读取来源。"}
                     }
                 }
             }.buttonStyle(.link).disabled(busy)
             if let result {Text(verbatim:result).textSelection(.enabled).lineSpacing(4)}
-        }
+        }.researchPrivacy(privacy){receipt=UUID();busy=false;result=nil}
     }
 }

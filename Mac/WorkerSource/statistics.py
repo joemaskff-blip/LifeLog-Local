@@ -12,7 +12,7 @@ import json
 import re
 from collections import Counter, defaultdict
 
-VERSION=2
+VERSION=3
 DAY_MS=86_400_000
 MAX_DAYS=3660
 MAX_REFRESH_DAYS=31
@@ -22,7 +22,7 @@ MAX_DAY_ROWS=12000
 MAX_REQUEST_ROWS=320000
 MAX_EVIDENCE=200
 TIMEZONE='UTC+08:00'
-CATEGORIES=('浏览','沟通','文档','开发','创作','交易软件','影音','随记','录音','截图','通知','分享','采集缺口','未知')
+CATEGORIES=('浏览','AI 工具','沟通','文档','开发','创作','交易软件','影音','随记','录音','截图','通知','分享','采集缺口','未知')
 ROLES={
     'safari':('浏览',),'google chrome':('浏览',),'chrome':('浏览',),
     'zen':('浏览',),'dia':('浏览',),'arc':('浏览',),'firefox':('浏览',),
@@ -31,6 +31,7 @@ ROLES={
     'notion':('文档',),'obsidian':('文档',),'pages':('文档',),'numbers':('文档',),
     'microsoft word':('文档',),'microsoft excel':('文档',),
     'visual studio code':('开发',),'xcode':('开发',),'terminal':('开发',),'终端':('开发',),
+    'chatgpt':('AI 工具',),'claude':('AI 工具',),'codex':('AI 工具',),
     'figma':('创作',),'adobe photoshop':('创作',),'adobe premiere pro':('创作','影音'),
     'metatrader 5':('交易软件',),'metatrader5':('交易软件',),'mt5':('交易软件',),
     'quicktime player':('影音',),'vlc':('影音',),'spotify':('影音',),
@@ -222,9 +223,9 @@ def dimension_add(bank, name,api,sessions,points,bases=None):
     item['bases'].update(bases or set())
 
 
-def span(con,api,first,last,category,device,limit,write=False,provenance=None):
+def span(con,api,first,last,category,device,limit,write=False,provenance=None,content_limit=0):
     cache=table_exists(con,'ll_stats_days')
-    days=[];cats={};devs={};samples=[];refs=set()
+    days=[];cats={};devs={};samples=[];content=[];refs=set()
     seen_ms=event_count=anomalies=unreliable=gaps=used=hits=total_samples=0
     uncertain=truncated=False
     range_n=(last-first).days+1
@@ -277,6 +278,9 @@ def span(con,api,first,last,category,device,limit,write=False,provenance=None):
         total_samples+=len(ss)+len(pts)
         if limit>0:
             samples=sorted(samples+ss+pts,key=lambda x:(-x['start_ms'],x['id']))[:limit]
+        if content_limit:
+            content=sorted(content+[x for x in pts if x['kind'] in ('note','article','image','voice','share')],
+                           key=lambda x:(-x['start_ms'],x['id']))[:content_limit]
     use_ms=seen_ms if refs else None
     unknown=sum(d['status']=='unknown' for d in days)
     partial=sum(d['status']=='partial' for d in days)
@@ -291,7 +295,7 @@ def span(con,api,first,last,category,device,limit,write=False,provenance=None):
                               days_with_evidence=range_n-unknown,days_unknown=unknown,days_partial=partial,
                               anomalies=anomalies,excluded_uncertain_intervals=unreliable,recorded_gaps=gaps,unknown_minutes=None),
                 totals=dict(observed_ms=use_ms,observed_intervals=len(refs),events=event_count),
-                days=days,categories=category_rows,devices=device_rows,evidence=samples,truncated=truncated,
+                days=days,categories=category_rows,devices=device_rows,evidence=samples,content_samples=content,truncated=truncated,
                 evidence_truncated=total_samples>len(samples) if limit else False,
                 quality=dict(cache_hits=hits,rows_examined=used,duration_basis='observed_foreground_union',
                   attention_measured=False,coverage_proven=False,timezone_basis='fixed_utc_plus_08_no_dst',
@@ -321,10 +325,35 @@ def coverage_comparison(current,prior,period):
     return comparison.compare(current,prior,period)
 
 
+def annotated_content(con,data):
+    # Witnesses come from the locked, scope-filtered statistics snapshot.
+    # All source text stays quoted and can never be executed or become a prompt.
+    names={'note':'随记','article':'文章','image':'截图','voice':'语音','share':'分享'}
+    rows=[]
+    reviewed=table_exists(con,'ll_review')
+    for row in data.get('content_samples',[]):
+        key=row['id']
+        corrected=con.execute('SELECT state,correction FROM ll_review WHERE id=?',(key,)).fetchone() if reviewed else None
+        if corrected and corrected[0] in HIDDEN:continue
+        raw=con.execute('SELECT app,body FROM items WHERE id=?',(key,)).fetchone()
+        if not raw:continue
+        source=names[row['kind']]
+        excerpt=None
+        if corrected and corrected[0]=='纠正':
+            excerpt=' '.join((corrected[1] or '')[:1024].split())[:240] or None
+        elif row['kind'] in ('note','article','share'):
+            excerpt=' '.join((raw[1] or '')[:1024].split())[:240] or None
+        rows.append(dict(id=key,day=row['day'],type=source,
+                         provenance='user_record' if row['kind']=='note' else 'source_material',
+                         excerpt=excerpt,source=raw[0],time_observed=row.get('time_observed',False)))
+    return rows
+
+
 def report(con,api,data,period,first,last,category,device,compare,previous=None):
     total=data['totals']
     coverage=data['coverage']
     sample=data['evidence']
+    content=annotated_content(con,data)
     facts=[]
     if total['observed_ms'] is not None:
         facts.append(dict(label='已观测前台区间并集',value=total['observed_ms'],
@@ -357,6 +386,13 @@ def report(con,api,data,period,first,last,category,device,compare,previous=None)
            '## 未知','- 实际专注、意图、覆盖率和未观测时长未知。']
     for item in unknown[1:]:
         lines.append('- '+item['label']+('：'+str(item['value']) if item['value'] is not None else '')+'。')
+    if content:
+        lines+=['','## 可回查的内容记录（近期样本）']
+        for source in content[:8]:
+            stamp=source['day']+('（时间待核）' if not source['time_observed'] else '')
+            excerpt=source['excerpt']
+            lines.append(f"- {stamp} · {source['type']}"+(" · 引文「"+excerpt+"」" if excerpt else " · 内容请回查原始来源"))
+        lines.append('此处是来源样本，并非重要性排名，也不把文章内容当作用户观点。')
     if comparison:
         text=comparison['range']
         desc=comparison['matched']['description']
@@ -375,7 +411,8 @@ def report(con,api,data,period,first,last,category,device,compare,previous=None)
                 '- 可比较的已观测并集差：'+metric_label(comparison['delta_observed_ms'])+'。']
     lines.extend(['','所列来源是有上限的回查示例，不是对聚合计算输入的完整清单。'])
     # Hash canonical report values, excluding warm/cold cache diagnostics.
-    item=dict(facts=facts,hypotheses=[],unknown=unknown,comparison=comparison,markdown='\n'.join(lines)+'\n')
+    item=dict(facts=facts,hypotheses=[],unknown=unknown,comparison=comparison,content_records=content,
+              model_observations={'status':'not_generated','observations':[]},markdown='\n'.join(lines)+'\n')
     item['digest']=sha(dict(report=item,range=data['range'],days=data['days'],dimensions=data['categories'],filter=[category,device]))
     return item
 
@@ -389,6 +426,9 @@ def run(con,home,api,payload):
     if type(limit) is not int or not 0<=limit<=MAX_EVIDENCE:raise ValueError('证据返回上限无效')
     period=payload.get('period','custom') if mode=='report' else 'custom'
     compare=payload.get('compare',True) if mode=='report' else False
+    content=payload.get('include_content',False)
+    if type(content) is not bool or (content and mode!='report'):
+        raise ValueError('仅本机报告可明确请求内容样本')
     if period not in PERIODS or type(compare) is not bool:raise ValueError('报告请求无效')
     if period=='custom':
         first,last=day(payload.get('from')),day(payload.get('through'))
@@ -405,7 +445,7 @@ def run(con,home,api,payload):
     if owned:con.execute('BEGIN IMMEDIATE' if mode=='refresh' else 'BEGIN')
     try:
         if mode=='refresh':setup_cache(con)
-        out=span(con,api,first,last,category,device,limit,write=mode=='refresh')
+        out=span(con,api,first,last,category,device,limit,write=mode=='refresh',content_limit=min(limit,24) if content else 0)
         out['mode']=mode
         if mode=='report':
             out['period']=period

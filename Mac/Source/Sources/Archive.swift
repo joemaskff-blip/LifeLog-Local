@@ -138,47 +138,54 @@ struct ArchiveView:View {
     HStack {
       DatePicker("日期",selection:$reader.date,displayedComponents:.date).labelsHidden().environment(\.timeZone,TimeZone(secondsFromGMT:28800)!)
       Button {reader.read()} label:{Label("阅读摘要",systemImage:"doc.text")} .buttonStyle(.glass)
-      Button("打开档案目录"){reader.show()}
+      Button("管理原始档案文件夹"){reader.show()}.help("直接浏览加密库中保留的原始归档，可能包含不进入日常阅读的资料")
       Button("重新整理当天"){reader.requested=true;archive.step(log,day:dayKey(reader.date))}.disabled(archive.busy || !archive.enabled || log.paused)
       if archive.failures>0 {Button("重试识别"){archive.step(log,retry:true)}.disabled(archive.busy || !archive.enabled || log.paused)}
     }
     if !reader.tip.isEmpty {Text(reader.tip).font(.caption)}
-    if !reader.content.isEmpty {
-      ScrollView {Text(verbatim:reader.content).textSelection(.enabled).font(.body).lineSpacing(5).frame(maxWidth:.infinity,alignment:.leading)}.frame(height:290)
+    if let report=reader.report {
+      ScrollView {ReportReader(markdown:report.report.markdown,period:report.period,totals:report.totals,coverage:report.coverage)}
+        .frame(height:290)
       Button("收起摘要"){reader.close()}
     }
    }.onAppear{reader.date=log.date}
+    .researchPrivacy(reader.privacy){reader.close();reader.tip="来源有变化，请重新读取。"}
     .onChange(of:archive.revision){_,_ in
-      if reader.requested || !reader.content.isEmpty {reader.read()}
+      if reader.requested || reader.report != nil {reader.read()}
     }
  }
 }
 @MainActor final class ArchiveReader:ObservableObject {
- @Published var content=""
+ @Published var report:LLPeriodicReport?
+ @Published var privacy:String?
  @Published var tip=""
  var requested=false
- @Published var date=Date(){didSet{readSequence += 1;content="";tip="";requested=false}}
+ @Published var date=Date(){didSet{readSequence += 1;report=nil;privacy=nil;tip="";requested=false}}
  private var readSequence=0
- private struct CommittedDay:Decodable { let text:String, available:Bool }
  var folder:URL {Worker.liveStore.appendingPathComponent("Daily")}
  func show(){
    do {try Worker.checkStore();guard fm.fileExists(atPath:folder.path),NSWorkspace.shared.open(folder) else{throw VoiceFailure.missing};tip=""}
    catch {tip="暂时没有可打开的档案。"}
  }
- func close(){readSequence += 1;content="";requested=false}
+ func close(){readSequence += 1;report=nil;privacy=nil;requested=false}
  func read(){
    requested=false
    let day=dayKey(date), vault=Worker.vaultID
    readSequence += 1
    let sequence=readSequence
    DispatchQueue.global(qos:.utility).async {
-     let committed=try? JSONDecoder().decode(CommittedDay.self,from:Worker.call("archive-read",["--day",day]))
+     let request:[String:Any]=["mode":"report","period":"day","anchor":day,"include_content":true,"compare":false]
+     let result: (LLPeriodicReport,String)?
+     do {
+       let raw=try Worker.call("statistics",input:JSONSerialization.data(withJSONObject:request))
+       result=(try JSONDecoder().decode(LLPeriodicReport.self,from:raw),try ResearchPrivacy.stamp(raw))
+     } catch {result=nil}
      DispatchQueue.main.async {
        guard self.readSequence==sequence, Worker.vaultID==vault else{return}
-       guard let committed,committed.available else {
-         self.content="";self.tip="这一天尚无可读取的已提交摘要。已入库记录会在下一轮整理。";return
+       guard let result,ResearchPrivacy.matches(result.1) else {
+         self.close();self.tip="目前无法核验这一日的可见记录，请重新读取。";return
        }
-       self.content=committed.text;self.tip=day
+       self.report=result.0;self.privacy=result.1;self.tip=day+" · 只读当前允许显示的来源"
      }
    }
  }

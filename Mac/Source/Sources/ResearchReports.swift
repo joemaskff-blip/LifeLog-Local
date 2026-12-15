@@ -5,6 +5,11 @@ import Darwin
 struct LLPeriodicReport:Decodable {
     struct Result:Decodable {let markdown,digest:String}
     let report:Result
+    let period:String?
+    let totals:LLStatistics.Totals?
+    let coverage:LLStatistics.Coverage?
+    let evidence:[LLStatistics.Evidence]?
+    let content_samples:[LLStatistics.Evidence]?
 }
 
 @MainActor struct ResearchReportView:View {
@@ -12,7 +17,8 @@ struct LLPeriodicReport:Decodable {
     let category,device:String?
     @Environment(\.dismiss) private var dismiss
     @State private var period="custom"
-    @State private var markdown=""
+    @State private var displayed:LLPeriodicReport?
+    @State private var evidence:MemoryRow?
     @State private var encoded:Data?
     @State private var busy=false
     @State private var error=""
@@ -35,7 +41,13 @@ struct LLPeriodicReport:Decodable {
                 .font(.caption).foregroundStyle(.secondary)
             if busy {ProgressView("生成本机报告…")}
             if !error.isEmpty {Text(error).foregroundStyle(.orange)}
-            ScrollView {Text(verbatim:markdown).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)}
+            ScrollView {
+                if let displayed {
+                    ReportReader(markdown:displayed.report.markdown,period:displayed.period,
+                                 totals:displayed.totals,coverage:displayed.coverage,
+                                 evidence:displayed.content_samples ?? displayed.evidence ?? [],open:open)
+                }
+            }
             HStack {
                 Button("重新读取"){load()}.disabled(busy)
                 Button("保存 Markdown…"){save(json:false)}.disabled(encoded==nil || busy)
@@ -46,14 +58,15 @@ struct LLPeriodicReport:Decodable {
          .onDisappear{forget()}
          .researchPrivacy(privacy){invalidate()}
          .sheet(isPresented:$history){ReportHistoryView()}
+         .sheet(item:$evidence){OriginalView(row:$0)}
     }
     private func invalidate(){forget();error="来源可见性已变化。旧报告已隐藏，请重新读取。"}
     private func forget(){
-        generation=UUID();encoded=nil;markdown="";query=nil;digest=nil;privacy=nil;history=false;busy=false
+        generation=UUID();encoded=nil;displayed=nil;evidence=nil;query=nil;digest=nil;privacy=nil;history=false;busy=false
     }
     private func load(){
         var payload=ResearchDashboardStore.values(from:first,through:last,category:category,device:device)
-        payload["mode"]="report";payload["period"]=period;payload["anchor"]=dayKey(last);payload["compare"]=true
+        payload["mode"]="report";payload["period"]=period;payload["anchor"]=dayKey(last);payload["compare"]=true;payload["include_content"]=true
         // Noncustom report ranges are derived from anchor by the worker.
         if period != "custom" {payload.removeValue(forKey:"from");payload.removeValue(forKey:"through")}
         guard let request=try? JSONSerialization.data(withJSONObject:payload) else{return}
@@ -67,7 +80,7 @@ struct LLPeriodicReport:Decodable {
                 DispatchQueue.main.async {
                     guard generation==ticket else{return}
                     guard Worker.vaultID==identity,ResearchPrivacy.matches(revision) else{invalidate();return}
-                    busy=false;privacy=revision;markdown=data.report.markdown;encoded=response;query=request;digest=data.report.digest
+                    busy=false;privacy=revision;displayed=data;encoded=response;query=request;digest=data.report.digest
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -77,12 +90,34 @@ struct LLPeriodicReport:Decodable {
             }
         }
     }
+    private func open(_ ref:String) {
+        guard let privacy,ResearchPrivacy.matches(privacy),
+              let payload=try? JSONSerialization.data(withJSONObject:["mode":"source","ref":ref]) else {invalidate();return}
+        let ticket=generation,identity=Worker.vaultID
+        Worker.queue.async {
+            do{
+                let raw=try Worker.call("statistics",input:payload)
+                let revision=try ResearchPrivacy.stamp(raw)
+                let row=try JSONDecoder().decode(MemoryRow.self,from:raw)
+                DispatchQueue.main.async {
+                    guard generation==ticket else{return}
+                    guard revision==privacy,Worker.vaultID==identity,ResearchPrivacy.matches(revision) else{invalidate();return}
+                    evidence=row
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard generation==ticket else{return}
+                    if ResearchPrivacy.matches(privacy){self.error="依据暂不可用，请重新核验。"}else{invalidate()}
+                }
+            }
+        }
+    }
     private func save(json:Bool) {
         guard !busy,let query,let digest,let privacy,ResearchPrivacy.matches(privacy) else{return}
         let opened=generation, identity=Worker.vaultID
         let panel=NSSavePanel()
         panel.nameFieldStringValue="LifeLog-Report-"+dayKey(last)+(json ? ".json" : ".md")
-        panel.message="这份文件包含所选周期的本机统计及证据索引。请选择你愿意保存的位置。"
+        panel.message="这份文件包含所选周期的本机统计、证据索引和可见的引文。请选择你愿意保存的位置。"
         guard panel.runModal() == .OK,let target=panel.url else{return}
         guard generation==opened,Worker.vaultID==identity,ResearchPrivacy.matches(privacy) else{
             forget();error="来源可见性已发生变化，未写文件。";return
@@ -143,10 +178,11 @@ struct LLPeriodicReport:Decodable {
     private var next=Date.distantPast
     private var session:String?
     private var nextCache=Date.distantPast
+    private var nextKnowledge=Date.distantPast
     private var active=false
     func step(_ log:Journal){
         let identity=Worker.vaultID
-        if session != identity {session=identity;next = .distantPast;nextCache = .distantPast}
+        if session != identity {session=identity;next = .distantPast;nextCache = .distantPast;nextKnowledge = .distantPast}
         guard identity != nil,!log.paused,!log.busy,!Archive.shared.busy,
               log.blockers.isEmpty,MemoryStore.active==0,
               !active,Date()>=next,LifeLogIdleSeconds()>=125,
@@ -158,6 +194,10 @@ struct LLPeriodicReport:Decodable {
             let first=LLStatCalendar.days(now,-13)
             requests.append(["mode":"refresh","from":dayKey(first),"through":dayKey(now),"limit":0])
             nextCache=now.addingTimeInterval(3600)
+        }
+        if Archive.shared.enabled && now>=nextKnowledge {
+            requests.append(["mode":"knowledge_refresh","limit":8])
+            nextKnowledge=now.addingTimeInterval(900)
         }
         let encoded=requests.compactMap{try? JSONSerialization.data(withJSONObject:$0)}
         guard encoded.count==requests.count else{return}

@@ -52,7 +52,7 @@ private struct LLReportProof:Decodable {
                             Button{read(r)} label: {
                                 VStack(alignment:.leading,spacing:3){
                                     Text(verbatim:r.first+" 至 "+r.last).font(.callout.weight(.medium))
-                                    Text(verbatim:r.period+" · 修订 "+String(r.revision)+(r.legacy ? " · 旧版本" : r.latest ? " · 最新":""))
+                                    Text(verbatim:ReportPeriodLabel.name(r.period)+" · 修订 "+String(r.revision)+(r.legacy ? " · 旧版本" : r.latest ? " · 最新":""))
                                         .foregroundStyle(.secondary).font(.caption)
                                 }.frame(maxWidth:.infinity,alignment:.leading).padding(6)
                             }.buttonStyle(.plain).background(current?.id==r.id ? Color.accentColor.opacity(0.17):.clear,in:RoundedRectangle(cornerRadius:6))
@@ -69,7 +69,7 @@ private struct LLReportProof:Decodable {
                             case "available":
                                 Text("来源有可见性变更时，这份报告会隐藏，请重新打开核验。").font(.caption).foregroundStyle(.secondary)
                                 Button("重新核验版本"){read(current)}.buttonStyle(.link)
-                                Text(verbatim:markdown).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
+                                ReportReader(markdown:markdown,period:current.period)
                                 Divider()
                                 Text("经核验的聚合依据").font(.headline)
                                 if rows.isEmpty {Button("加载依据"){proof(current,from:0)}}

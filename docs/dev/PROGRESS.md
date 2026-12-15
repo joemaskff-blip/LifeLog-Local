@@ -26,3 +26,6 @@ CP21–CP25 product candidate uses shared observed statistics, deterministic rep
 
 ## CP30 Candidate
 See [the acceptance and rollback manual](CP30-OPERATOR-ACCEPTANCE.md), [the P0–P3 register](CP30-DEFECTS.md), and [the CP01–CP25 feature evidence matrix](CAPABILITY-MATRIX.json). Candidate build uses 0.30.0 (30001) on Apple Silicon/macOS 26+, not a formal 1.0 publication. Current and macOS 15 compatibility are different builds; verify matching SHA and expected skips before making claims. No personal device/account was used.
+
+## CP31—CP35 intelligence candidate
+Source checkpoint follows `922a28c` on `development/cp31-35-intelligence-engine`. [Exact scope and truth boundaries](CP35-INTELLIGENCE-ACCEPTANCE.md): deterministic question planning and cross-device statistics, revocable answers, source-bound lineage, native report/status reading, and opt-in observational research. New local-model measurement and remaining broad research/UI goals are not claimed. Inspect the Actions run for the exact current SHA rather than this prose.

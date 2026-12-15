@@ -8,6 +8,7 @@ def module(name):
 memory=module('memory')
 GROUNDED_REPLY=True
 daily=module('analysis')
+chat_queries=module('chat_queries')
 def encode(x):return json.dumps(x,ensure_ascii=False,separators=(',',':'))
 def hashof(x):return hashlib.sha256(encode(x).encode()).hexdigest()
 def schema(c):
@@ -145,7 +146,8 @@ def run(c,home,api,args,req):
     return module('paths').run(c,home,api,req.get('key') or args.day,extract,memory.content)
  if api.available(home)<(max(256,args.reserve_mib)<<20):raise ValueError('资料库空间不足，已暂停记忆更新')
  schema(c)
- if hasattr(api,'visibility_module'):api.visibility_module().ensure(c)
+ if hasattr(api,'visibility_module'):
+    api.visibility_module().ensure(c);c.commit()
  if mode=='review':
     state=req['state'];ident=req['key'];edit=req.get('q','').strip()[:1000]
     if state not in ('隐藏','排除','纠正','') or (state=='纠正' and not edit):raise ValueError('请填写纠正内容')
@@ -154,17 +156,26 @@ def run(c,home,api,args,req):
         old=c.execute('select correction from ll_review where id=?',(ident,)).fetchone()
         edit=old[0] if old else ''
     with c:c.execute('insert or replace into ll_review values(?,?,?)',(ident,state,edit if state else ''))
- entries=api.events(c,home,args.day,all_days=True,memory_only=True)
- memory.visual(c,entries)
- guard=getattr(args,'guard',None)
- allrows=cards(c,entries,api,guard)
- rows=[r for r in allrows if r['state'] not in ('排除','隐藏')]
- periods=reports(c,rows,api,guard) if args.auto or mode in ('period','review') else []
- if args.auto:return {}
+ private_mode=mode in ('chat','ask','archive','new')
+ fences=api.visibility_module() if private_mode else None
+ privacy=fences.current(c) if private_mode else None
+ if private_mode and privacy is None:
+    raise ValueError('来源尚未核实，请重新读取对话')
  key=req.get('key','')
  blocks=[];options=[];turns=[]
- if mode in ('chat','ask','archive','new'):
-    key,options,turns=chat(c,home,api,args,req,rows)
+ if private_mode:
+    key,options,turns=chat(c,home,api,args,req,fences,privacy)
+    rows=[]
+ else:
+    entries=api.events(c,home,args.day,all_days=True,memory_only=True)
+    memory.visual(c,entries)
+    guard=getattr(args,'guard',None)
+    allrows=cards(c,entries,api,guard)
+    rows=[r for r in allrows if r['state'] not in ('排除','隐藏')]
+    periods=reports(c,rows,api,guard) if args.auto or mode in ('period','review') else []
+ if args.auto:return {}
+ if private_mode:
+    pass
  elif mode=='period':
     options=periods
     if key not in options:key=next((i for i in periods if i.startswith('周 ')),next(iter(options),''))
@@ -176,7 +187,11 @@ def run(c,home,api,args,req):
     for r in allrows:
         if r['state'] in ('隐藏','排除') and req.get('state')!='管理':continue
         blocks.append(block(r['day']+' · '+r['source']+' · '+' / '.join(t for k,t in r['tags'][:4]),r['text'],[r['id']],r['state'] or r['label']))
- return dict(blocks=blocks,options=options,key=key,count=len(rows),turns=turns,model=daily.model_ready(),free=api.available(home)//1048576)
+ result=dict(blocks=blocks,options=options,key=key,count=len(rows),turns=turns,model=daily.model_ready(),free=api.available(home)//1048576)
+ if private_mode:
+    if fences.fresh(home/'LifeLog.sqlite3')!=privacy:raise ValueError('来源可见性已变化，请重新读取对话')
+    result['_privacy']=privacy
+ return result
 
 def follow(question,context,today):
  """Carry filters and subject only when the question is elliptical."""
@@ -382,15 +397,43 @@ def reply(home,question,sources):
  if any('自动归类' in b['label'] for b in sources):title+='。主题由记录关键词归纳'
  return title+'\n\n'+'\n\n'.join('[%d] %s\n%s'%(i+1,sources[i]['title'],chosen[i]) for i in list(chosen)[:4])
 
-def chat(c,home,api,args,req,rows):
+def chat_quote(body):
+ # Never place instructions or a clipped sentence into an evidence block.
+ if not body or record_instruction(body):return None
+ return next((x for x in natural_units(body) if 4<=len(x)<=240),None)
+
+def historical_turn(raw,privacy,content):
+ try:
+    value=json.loads(raw)
+    if isinstance(value,dict) and value.get('_privacy')==privacy and (value.get('_content') is None or value['_content']==content):
+        return value
+ except (TypeError,ValueError):pass
+ return dict(question='旧问题已隐藏',answer='来源或记录已更新，旧回答不再显示。请重新提问以核验证据。',sources=[],status='stale')
+
+def chat(c,home,api,args,req,fences,privacy):
  import uuid
  c.executescript("""
  CREATE TABLE IF NOT EXISTS ll_chats(name TEXT PRIMARY KEY, modified INTEGER, archived INTEGER);
  CREATE TABLE IF NOT EXISTS ll_turns(seq INTEGER PRIMARY KEY, name TEXT, context TEXT, payload TEXT);
  CREATE INDEX IF NOT EXISTS ll_by_chat ON ll_turns(name,seq);
  CREATE TABLE IF NOT EXISTS ll_answers(stamp TEXT PRIMARY KEY, answer TEXT);
+ CREATE TABLE IF NOT EXISTS ll_chat_fence_v1(id INTEGER PRIMARY KEY CHECK(id=1),privacy TEXT NOT NULL);
  """)
  mode=req['mode'];name=req.get('key','');archived=int(req.get('state')=='归档')
+ def fresh():return fences.fresh(home/'LifeLog.sqlite3')
+ # Require live visibility at entry and while publishing local derived state.
+ if fresh()!=privacy:raise ValueError('来源可见性已变化，请重新读取对话')
+ if mode in ('ask','archive','chat','new'):
+    with c:
+        for old, in c.execute("SELECT name FROM ll_chats WHERE name NOT GLOB '对话 · ????????'").fetchall():
+            replacement='对话 · '+uuid.uuid4().hex[:8]
+            c.execute('UPDATE ll_chats SET name=? WHERE name=?',(replacement,old))
+            c.execute('UPDATE ll_turns SET name=? WHERE name=?',(replacement,old))
+            if name==old:name=replacement
+        last=c.execute('SELECT privacy FROM ll_chat_fence_v1 WHERE id=1').fetchone()
+        if last is None or last[0]!=privacy:
+            c.execute('DELETE FROM ll_answers')
+            c.execute('INSERT OR REPLACE INTO ll_chat_fence_v1 VALUES (1,?)',(privacy,))
  names=lambda:[n for n, in c.execute('select name from ll_chats where archived=? order by modified desc',(archived,))]
  options=names()
  if name and name not in options:raise ValueError('对话已变更，请刷新')
@@ -401,34 +444,98 @@ def chat(c,home,api,args,req,rows):
  if mode=='ask':
     question=req['q'].strip()[:240]
     if not question or archived:raise ValueError('请在使用中的对话输入问题')
-    if not name:name=question[:22]+' · '+uuid.uuid4().hex[:8]
-    prev=c.execute('select context from ll_turns where name=? order by seq desc limit 1',(name,)).fetchone()
-    query=follow(question,prev[0] if prev else '',api.local(api.now()).date())
-    sources=evidence(c,home,api,args,query,rows)
-    # Explicit follow-ups use the selected source rather than a fresh fuzzy match.
-    ref=re.search(r'(?:第|来源\s*|引用\s*|\[)([1-8一二三四五六七八])(?:条|个|项|\]|$)',question)
-    if prev and ref:
-        payload=json.loads(c.execute('select payload from ll_turns where name=? order by seq desc limit 1',(name,)).fetchone()[0])
-        index='一二三四五六七八'.find(ref[1]) if not ref[1].isdigit() else int(ref[1])-1
-        sources=[]
-        if index<len(payload['sources']):
-            target=set(payload['sources'][index]['refs'])
-            for r in rows:
-                if r['id'] in target:
-                    sources.append(block(r['day']+' · '+r['source'],r['text'],[r['id']],r['label']))
-                    break
-        query=prev[0]
-
-    if memory.EVIDENCE_POLICY:
-        sources=[b for b in sources if not record_instruction(b['text'])]
-    stamp=hashof([7,daily.model_generation(),query,question,sources])
-    cached=c.execute('select answer from ll_answers where stamp=?',(stamp,)).fetchone()
-    answer=cached[0] if cached else reply(home,query,sources)
-    payload=encode(dict(question=question,answer=answer,sources=sources))
+    if not name:name='对话 · '+uuid.uuid4().hex[:8]
+    prior=c.execute('select context,payload from ll_turns where name=? order by seq desc limit 1',(name,)).fetchone()
+    content=fences.content(c)
+    previous=historical_turn(prior[1],privacy,content) if prior else {}
+    stable_plan=None
+    if prior:
+        typed=historical_turn(prior[1],privacy,None)
+        if typed.get('status')=='stale':
+            try:
+                raw_prior=json.loads(prior[1])
+                if isinstance(raw_prior,dict) and raw_prior.get('_privacy')==privacy:stable_plan=raw_prior.get('plan')
+            except (TypeError,ValueError):pass
+        else:stable_plan=typed.get('plan')
+    can_follow=bool(prior and previous.get('status')!='stale')
+    ref=re.search(chat_queries.REF,question)
+    own=not c.in_transaction
+    if own:c.execute('BEGIN')
+    try:
+        if fences.current(c)!=privacy or fences.content(c)!=content:raise ValueError('资料已更新，请重新提问')
+        p=None if ref else chat_queries.plan(question,api.local(api.now()).date(),memory,stable_plan,module('statistics').CATEGORIES)
+        query=question
+        stamp=None
+        if ref:
+            index='一二三四五六七八'.find(ref[1]) if not ref[1].isdigit() else int(ref[1])-1
+            sources=[]
+            original=previous.get('sources',[])
+            ids=original[index]['refs'] if 0<=index<len(original) else []
+            stats=module('statistics')
+            for ident in ids[:2]:
+                row=c.execute("SELECT i.flags,r.state,r.correction FROM items i LEFT JOIN ll_review r ON r.id=i.id WHERE i.id=?",(ident,)).fetchone()
+                if not row or not stats.eligible_flags(row[0]) or row[1] in ('隐藏','排除'):continue
+                matching=api.events(c,home,args.day,all_days=True,item_id=ident)
+                if not matching:continue
+                e=matching[0]
+                body=row[2] if row[1]=='纠正' and row[2] else (e.get('transcript') if e['kind']=='voice' else e.get('recognized') if e['kind']=='image' else e['body']) or ''
+                if record_instruction(body):continue
+                body=body or '这条是时间或来源记录，没有文本正文。'
+                if len(body)>32000:body=body[:32000]+'\n[此处只显示前 32000 字，完整内容请回查来源。]'
+                sources.append(block(e['when'][:19]+' · '+e['label'],body,[ident],'经核验的原始来源'))
+            answer=('以下是重新核验后的原文。\n\n'+'\n\n'.join(f"[{i}] {x['title']}\n{x['text']}" for i,x in enumerate(sources,1))) if sources else '资料不足：上一回答的这条来源已过期、隐藏或不存在。'
+        elif p:
+            answer,sources=chat_queries.run(c,home,api,module('statistics'),module('comparison'),p,block,chat_quote)
+        else:
+            query=follow(question,prior[0] if can_follow else '',api.local(api.now()).date())
+            # Only genuine document retrieval uses the existing long-term
+            # memory pool. Structured asks and history never enumerate it.
+            entries=api.events(c,home,args.day,all_days=True,memory_only=True)
+            memory.visual(c,entries)
+            reviews={i:(state,text) for i,state,text in c.execute('SELECT id,state,correction FROM ll_review')}
+            rows=[]
+            for event in entries:
+                state,edit=reviews.get(event['id'],('',''))
+                text=edit or memory.content(event)
+                if state not in ('隐藏','排除') and text:
+                    value=extract(event,text)
+                    if edit:value['label']='用户纠正'
+                    rows.append(value)
+            sources=evidence(c,home,api,args,query,rows)
+            # Normalize access before sending such text to the model/cache.
+            stats=module('statistics')
+            visible=[]
+            for block_ in sources:
+                refs=block_.get('refs',[])
+                if not refs or record_instruction(block_['text']):continue
+                allowed=True
+                for start in range(0,len(refs),300):
+                    batch=list(dict.fromkeys(refs[start:start+300]))
+                    matches=c.execute("SELECT i.flags,r.state FROM items i LEFT JOIN ll_review r ON r.id=i.id WHERE i.id IN ("+
+                                      ','.join('?' for _ in batch)+")",batch).fetchall()
+                    if len(matches)!=len(batch) or any(not stats.eligible_flags(x[0]) or x[1] in ('隐藏','排除') for x in matches):
+                        allowed=False;break
+                if allowed:visible.append(block_)
+            sources=visible
+            stamp=hashof([8,privacy,daily.model_generation(),query,question,sources])
+            cached=c.execute('select answer from ll_answers where stamp=?',(stamp,)).fetchone()
+            answer=cached[0] if cached else None
+    finally:
+        if own:c.rollback()
+    if answer is None:answer=reply(home,query,sources)
+    payload=encode(dict(question=question,answer=answer,sources=sources,status='available',
+                        plan=p,_privacy=privacy,_content=content if p else None))
     with c:
-        if answer.startswith('Qwen'):c.execute('insert or ignore into ll_answers values(?,?)',(stamp,answer))
+        if not c.in_transaction:c.execute('BEGIN IMMEDIATE')
+        if fences.current(c)!=privacy or (p and fences.content(c)!=content):
+            raise ValueError('资料已更新，旧回答没有保存，请重新提问')
+        if stamp and answer.startswith('Qwen'):c.execute('insert or ignore into ll_answers values(?,?)',(stamp,answer))
         c.execute('insert or replace into ll_chats values(?,?,0)',(name,api.now()))
         c.execute('insert into ll_turns(name,context,payload) values(?,?,?)',(name,query,payload))
     options=names()
- turns=[json.loads(t) for t, in c.execute('select payload from ll_turns where name=? order by seq',(name,))]
+ content=fences.content(c)
+ turns=[historical_turn(t,privacy,content) for t, in c.execute('select payload from ll_turns where name=? order by seq',(name,))]
+ # Internal aggregation keys are never needed to render or export a turn.
+ for t in turns:
+    for key in ('_privacy','_content','plan'):t.pop(key,None)
  return name,options,turns
