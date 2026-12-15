@@ -7,7 +7,8 @@ KINDS = {'note':'随记', 'voice':'语音转写', 'image':'截图识别',
 MAX_PICK = 32
 MAX_TEXT = 384_000
 MAX_GROUPS = 4
-QUERY = (r'反复(?:在)?(?:想|思考|考虑)|经常(?:想|提到|关注)|'
+QUERY = (r'主要变化是什么|主要有哪些变化|发生了哪些变化|'
+         r'反复(?:在)?(?:想|思考|考虑)|经常(?:想|提到|关注)|'
          r'观点.{0,10}(?:变化|改变|前后|演变|变了|怎么变)|(?:理解|看法|想法).{0,9}(?:变化|改变|前后|演变|变了|怎么变)|'
          r'做过.{0,4}(?:决定|决策)|(?:决定|决策).{0,5}(?:记录|有哪些)|'
          r'(?:证据|记录).{0,12}(?:支持|反对|反驳)|(?:支持|反对|反驳).{0,12}(?:证据|记录)|'
@@ -27,6 +28,10 @@ def focus(question):
     # Strip punctuation/time phrases rather than silently applying a fuzzy match
     # to an explicit subject. Unrecognized broad wording stays partial.
     subject=re.split(r'前后|最近|过去|怎么|如何|有哪些|变了',subject)[0].strip('的 ')
+    if re.search(r'假设|支持|反驳',question):
+        named=re.search(r'(?:关于|围绕|针对)([\w -]{2,40}?)(?:的)?(?:研究)?假设',question)
+        if not named:named=re.search(r'假设[：:「“《]([\w -]{2,40})',question)
+        if named:subject=named[1].strip(' 的')
     mode=('decisions' if '决定' in question or '决策' in question else
           'research' if re.search(r'支持|反对|反驳|干预|因果|假设',question) else
           'recurrence' if REPEATED.search(question) else 'perspective')
@@ -80,9 +85,9 @@ def choose(raw, focus_, kind, clip):
     for j,unit in enumerate(units):
         if not 4<=len(unit)<=240:continue
         if focus_['subject'] and focus_['subject'].casefold() not in unit.casefold():continue
-        if focus_['mode']=='decisions' and (kind not in ('note','voice') or not DECISION.search(unit)):continue
-        if focus_['mode']=='perspective' and not STANCE.search(unit):continue
-        if focus_['mode']=='recurrence' and not focus_['subject'] and not STANCE.search(unit) and not DECISION.search(unit):
+        if focus_['mode']=='decisions' and (kind not in ('note','voice') or not (DECISION.search(unit) or re.search('收到|落实|已经|完成|后来|结果|开始|取消',unit))):continue
+        if focus_['mode']=='perspective' and not (STANCE.search(unit) or DECISION.search(unit) or re.search('改变|调整|后来',unit)):continue
+        if focus_['mode']=='recurrence' and not focus_['subject'] and not STANCE.search(unit) and not DECISION.search(unit) and not re.search('是否|为什么|怎么|[？?]',unit):
             continue
         linked=unit
         for n in (j+1,j-1):
@@ -96,7 +101,8 @@ def choose(raw, focus_, kind, clip):
 
 def select(c,home,api,stats,points,focus_,clip,understanding,model,limit):
     """Use live L0/L1, prefer a validated L2 raw span only for unspecific recaps."""
-    picks=[];unrecognized=0;already=set();model_count=0
+    meaning=model.local_module("meaning")
+    picks=[];unrecognized=0;already=set()
     for point in pick(points):
         data=understanding.extract(c,home,api,stats,point['id'],day=point['day'])
         if not data:continue
@@ -118,20 +124,14 @@ def select(c,home,api,stats,points,focus_,clip,understanding,model,limit):
             if next_ and CONDITION.search(next_[1]) and len(quote+next_[1])<=240:
                 quote+=next_[1]
         selected='原文'
-        if focus_ is None and clip(raw)==quote:
-            try:
-                old=model.lookup(c,understanding,point['id'],0,fp)
-                if old:
-                    import json
-                    cached=json.loads(old[0])
-                    for entry in cached.get('evidence',[])[:32]:
-                        a,b=entry['span']
-                        if type(a) is int and type(b) is int and 0<=a<b<=len(raw):
-                            part=raw[a:b]
-                            if clip(part)==part.strip() and choose(part,None,kind,clip):
-                                quote=part;selected='本地模型选段';break
-            except (KeyError,ValueError,TypeError,IndexError):
-                pass  # a malformed prior result cannot influence an answer
+        # Materialize only spans that can be replayed from the live input.
+        # Never replace a condition-bearing quote by only part of it.
+        for h in meaning.pages(c,data):
+            part=h['quote'].strip()
+            if not 4<=len(part)<=240 or not choose(part,focus_,kind,clip):continue
+            if CONDITION.search(quote) and quote not in part:continue
+            if not focus_ and clip(raw)!=quote and quote not in part:continue
+            quote=part;selected='本地模型选段';break
         label=('用户更正' if channel=='correction' else
                '语音转写 · 说话人未核' if kind=='voice' else
                '截图识别 · 内容未人工核对' if kind=='image' else

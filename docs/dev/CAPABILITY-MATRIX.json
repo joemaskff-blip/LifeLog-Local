@@ -880,6 +880,37 @@
       ],
       "test_status": "See exact test/evaluation reports; distinguish synthetic, real-model, native and real-device outcomes",
       "device_verified": false
+    },
+    {
+      "stage": "CP40-R1",
+      "goal": " Improve long-document evidence, grounded local synthesis, retrieval precision and full-range statistics.",
+      "status": "partial",
+      "execution_chain": "Synthetic scoped tests; pinned CPU model evaluation; native macOS CI and final package have distinct evidence.",
+      "persistence": "Canonical sources, verified spans and segment references in the existing vault; disposable daily rollup with transactional invalidation.",
+      "input_output": "Structured correction and visibility changes revalidate source and cached output; analysis follows literal evidence; deterministic figures kept separate.",
+      "known_defect": "Independent complex Chinese sets remain below precision targets. Real device and prolonged workloads are not proven by Linux or macOS CI. See exact test and model reports for unverified release conditions.",
+      "device_acceptance": "Install and restore state, source-visible model workflow, foreground-vs-background pressure test and evidence lookup on the actual Mac.",
+      "ci": "Exact candidate Actions URL; macOS 15 compatibility is separate from macOS 26 native candidate.",
+      "source": [
+        "docs/dev/CP40-R1-QUALITY.md",
+        "Mac/WorkerSource/statistics_daily.py",
+        "Mac/WorkerSource/memory.py",
+        "Mac/WorkerSource/understanding_model.py",
+        "Mac/WorkerSource/background_understanding.py",
+        "Mac/WorkerSource/grounded_relations.py",
+        "Mac/WorkerSource/atlas.py",
+        "Mac/WorkerSource/analysis.py",
+        "docs/dev/CP40-R1-LONG-EVIDENCE.md"
+      ],
+      "tests": [
+        "Mac/test401_cp40r1_daily_statistics.py",
+        "Mac/test402_cp40r1_retrieval_scope.py",
+        "Mac/test370_background_understanding.py",
+        "Mac/test403_cp40_r1_model.py",
+        "Mac/test401_grounded_relations.py"
+      ],
+      "test_status": "See exact model receipts and native verification; some features only synthetic or partially evaluated.",
+      "device_verified": false
     }
   ],
   "candidate_evidence": "CI builds bind each row to GITHUB_SHA and Actions URL in CAPABILITY-EVIDENCE.json; confirm all actual job conclusions separately.",

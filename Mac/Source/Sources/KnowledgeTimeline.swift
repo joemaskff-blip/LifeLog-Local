@@ -151,6 +151,7 @@ private struct ModelUnderstanding:Decodable {
     private func modelStatus(_ code:String)->String {
         switch code {
         case "ready":return "已核对原文中的片段。摘录不等同于事实核验。"
+        case "partial":return "已保存可回查片段。有些候选段未能确认，完整原文仍可阅读。"
         case "model_unavailable":return "未检测到兼容的本地模型。仍可阅读完整原文。"
         case "not_processed":return "这段尚未有与当前来源一致的理解记录。"
         case "model_rejected","no_supported_spans","source_window_too_long":return "没有得到足够可靠的完整证据片段，保留原文。"
@@ -179,7 +180,7 @@ private struct ModelUnderstanding:Decodable {
                 guard ticket==q else{return}
                 guard Worker.vaultID==identity,ResearchPrivacy.matches(stamp) else{reset();return}
                 busy=false
-                if let result,result.status=="ready" {readUnderstanding(ref,offset:offset)}
+                if let result,["ready","partial"].contains(result.status) {readUnderstanding(ref,offset:offset)}
                 else {model=result;modelNotice=modelStatus(result?.status ?? "unavailable")}
             }
         }

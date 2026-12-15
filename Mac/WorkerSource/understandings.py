@@ -62,7 +62,12 @@ def extract(c,home,api,stats,ref,day=None):
     if review is False:return None
     rows=api.events(c,home,day or '1970-01-02',all_days=day is None,item_id=ref)
     if not rows:return None
-    e=rows[0];kind=e['kind']
+    return from_event(rows[0],review)
+
+
+def from_event(e,review):
+    # Same canonical fingerprint for an allowed event already held by an indexer.
+    ref=e['id'];kind=e['kind']
     corrected=review[0]=='纠正' and bool(review[1])
     if corrected:text,method=review[1],'reviewer_correction'
     elif kind=='image':text,method=e['recognized'] or '',e['method'] or None

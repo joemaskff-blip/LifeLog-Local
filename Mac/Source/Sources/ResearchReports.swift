@@ -182,6 +182,7 @@ struct LLPeriodicReport:Decodable {
     private var active=false
     var isBusy:Bool {active}
     private struct KnowledgeTick:Decodable {let scanned:Int;let cycle_complete:Bool}
+    private struct StatisticsTick:Decodable {let stat_pending:Bool}
     func step(_ log:Journal){
         let identity=Worker.vaultID
         if session != identity {session=identity;next = .distantPast;nextCache = .distantPast;nextKnowledge = .distantPast}
@@ -193,9 +194,7 @@ struct LLPeriodicReport:Decodable {
         let now=Date()
         var requests:[[String:Any]]=[["mode":"report_tick"]]
         if now>=nextCache {
-            let first=LLStatCalendar.days(now,-13)
-            requests.append(["mode":"refresh","from":dayKey(first),"through":dayKey(now),"limit":0])
-            nextCache=now.addingTimeInterval(3600)
+            requests.append(["mode":"stats_tick"])
         }
         if Archive.shared.enabled && now>=nextKnowledge {
             requests.append(["mode":"knowledge_refresh","limit":8])
@@ -209,6 +208,7 @@ struct LLPeriodicReport:Decodable {
             do {
                 // Preserve the serial vault command order; stop if the Mac is busy again.
                 var hurry=false
+                var syncStatistics:Bool?
                 for data in encoded {
                     guard Worker.vaultID==identity,LifeLogIdleSeconds()>=90,
                           !ProcessInfo.processInfo.isLowPowerModeEnabled,
@@ -217,11 +217,15 @@ struct LLPeriodicReport:Decodable {
                     if let progress=try? JSONDecoder().decode(KnowledgeTick.self,from:raw) {
                         hurry=progress.scanned>=8 && !progress.cycle_complete
                     }
+                    if let state=try? JSONDecoder().decode(StatisticsTick.self,from:raw) {syncStatistics=state.stat_pending}
                 }
-                let backlog=hurry
+                let backlog=hurry, statisticsPending=syncStatistics
                 DispatchQueue.main.async {
                     self.active=false
-                    if backlog && self.session==identity {self.nextKnowledge=Date().addingTimeInterval(120)}
+                    if self.session==identity {
+                        if backlog {self.nextKnowledge=Date().addingTimeInterval(120)}
+                        if let pending=statisticsPending {self.nextCache=Date().addingTimeInterval(pending ? 120 : 3600)}
+                    }
                 }
             } catch {
                 DispatchQueue.main.async {

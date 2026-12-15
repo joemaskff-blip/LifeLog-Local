@@ -20,7 +20,7 @@ MAX_ROWS = 320_000
 def statistics_revision():
     root=Path(__file__).resolve().parent
     stamp=hashlib.sha256()
-    for name in ('statistics.py','comparison.py','chat_queries.py','chat_synthesis.py','activity_display.py','understanding_model.py'):
+    for name in ('statistics.py','comparison.py','chat_queries.py','chat_synthesis.py','meaning.py','grounded_relations.py','activity_display.py','understanding_model.py'):
         stamp.update(name.encode())
         if (root/name).is_file():stamp.update((root/name).read_bytes())
     return stamp.hexdigest()
@@ -203,7 +203,7 @@ def display(row,seq,con,api,revision,model,memo):
             stale='statistics_revised'
         elif current is None or current!=passed.get('input'):
             stale='scope_changed'
-    elif '_model_v1' in row and row['_model_v1']!=model:
+    if not stale and '_model_v1' in row and row['_model_v1']!=model:
         stale='model_revised'
     # Intentionally projected allowlist: no plan, scope, privacy stamp, stale
     # raw context, query, or generated proof appears in public history.

@@ -23,7 +23,7 @@ class BackgroundUnderstanding(TestCase):
     worker=base.Understanding.worker
     item=base.Understanding.item
 
-    def issue(self,*,token=None,kinds=None,execute=None,gate=None,fn=None,**changes):
+    def issue(self,*,token=None,kinds=None,execute=None,gate=None,fn=None,max_pages=1,**changes):
         token=token or uuid.uuid4().hex
         p=self.home/('.understanding-lease-'+token)
         p.touch(mode=0o600,exist_ok=True)
@@ -43,7 +43,7 @@ class BackgroundUnderstanding(TestCase):
         golden.run=fn or fake
         def dispatch(c,h,a,m,args,payload):
             return bg.run(c,h,a,m,args,payload,modules=(q,golden,understandings),
-                          clock_check=gate or bg.check_lease)
+                          clock_check=gate or bg.check_lease,max_pages=max_pages)
         allow=api.research_worker
         def load(name):
             if name=='background_understanding':return SimpleNamespace(run=dispatch)
@@ -133,6 +133,19 @@ class BackgroundUnderstanding(TestCase):
         result=self.issue(fn=scripted)
         self.assertEqual(offsets,[0,4])
         self.assertEqual(result['counts']['ready'],1)
+
+    def test_two_pages_share_lease_but_persist_independent_recovery(self):
+        ref=self.item('note','短行。\n尾段决定。')
+        offsets=[]
+        def scripted(c,h,a,s,args,p):
+            offsets.append(p['offset'])
+            if len(offsets)==2:raise model.Cancelled('private batch changed')
+            return {'status':'ready','next_offset':4 if p['offset']==0 else None}
+        r=self.issue(fn=scripted,max_pages=2)
+        self.assertEqual(offsets,[0,4])
+        self.assertEqual(r['state'],'cancelled')
+        row=self.c.execute(f'SELECT offset,pages,state FROM {q.MODEL_TABLE} WHERE ref=?',(ref,)).fetchone()
+        self.assertEqual(tuple(row),(4,1,'pending'))
 
     def test_partial_and_model_unavailable_are_not_success(self):
         ref=self.item('note','第一段合成原文。\n最后一段仍需理解。')

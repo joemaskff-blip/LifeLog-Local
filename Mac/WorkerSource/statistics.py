@@ -10,12 +10,24 @@ import importlib.util
 from pathlib import Path
 import json
 import re
+from types import SimpleNamespace
 from collections import Counter, defaultdict
 
 _display_spec=importlib.util.spec_from_file_location('_ll_stat_activity_display',
     Path(__file__).resolve().with_name('activity_display.py'))
 _display=importlib.util.module_from_spec(_display_spec)
 _display_spec.loader.exec_module(_display)
+
+_rollup_spec=importlib.util.spec_from_file_location('_ll_stat_daily',
+    Path(__file__).resolve().with_name('statistics_daily.py'))
+_rollup=importlib.util.module_from_spec(_rollup_spec)
+_rollup_spec.loader.exec_module(_rollup)
+
+def stat_api():
+    return SimpleNamespace(**globals())
+
+def rollup_tick(con,api):
+    return _rollup.tick(con,stat_api(),api)
 
 VERSION=3
 DAY_MS=86_400_000
@@ -318,6 +330,9 @@ def add_distribution(target,key,api,windows):
 
 
 def span(con,api,first,last,category,device,limit,write=False,provenance=None,content_limit=0,distribution=False):
+    if not (category or device or write or provenance is not None):
+        ready=_rollup.read_span(con,stat_api(),api,first,last,limit,content_limit,distribution)
+        if ready is not None:return ready
     cache=table_exists(con,'ll_stats_days')
     days=[];cats={};devs={};samples=[];content=[];refs=set()
     app_totals={};site_totals={};hour_totals={}

@@ -1,4 +1,4 @@
-"""One bounded, cancellable model page on the encrypted desktop request path."""
+"""A short batch of individually committed model pages under one revocable lease."""
 import contextlib
 import fcntl
 import os
@@ -9,6 +9,8 @@ import time
 
 LEASE=re.compile(r'[0-9a-f]{32}\Z')
 LEASE_AGE_NS=8_000_000_000
+BATCH_PAGES=2
+BATCH_SECONDS=80.0
 
 
 def private_fd(path,create=False):
@@ -49,7 +51,7 @@ def request(payload,queue):
     return token,kinds
 
 
-def run(c,home,api,stats,args,payload,*,modules=None,clock_check=check_lease):
+def run(c,home,api,stats,args,payload,*,modules=None,clock_check=check_lease,max_pages=BATCH_PAGES):
     queue,model,read_projection=modules or [
         api.research_worker('understanding_queue'),api.research_worker('understanding_model'),
         api.research_worker('understandings')
@@ -73,45 +75,54 @@ def run(c,home,api,stats,args,payload,*,modules=None,clock_check=check_lease):
         try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:return dict(state='working',seeded=False,counts={})
         version=':'.join((model.VERSION,model.WEIGHT_SHA,model.RUNTIME_SHA))
-        c.execute('BEGIN IMMEDIATE')
-        queue.model_setup(c,version)
-        job,seeded,status=queue.model_claim(c,kinds,api.now(),token,payload['mode']=='understand_auto_retry')
-        c.commit()
-        if not job:return progress(status,seeded)
-        ref,_,seq,offset,_,_,_=job
-        db=(home/'LifeLog.sqlite3').as_uri()+'?mode=ro'
-        def checkpoint():
+        deadline=time.monotonic()+BATCH_SECONDS
+        seeded=False
+        for turn in range(min(BATCH_PAGES,max(1,max_pages))):
+            try:lease()
+            except (ValueError,OSError):return progress('paused',seeded)
+            c.execute('BEGIN IMMEDIATE')
+            if turn==0:queue.model_setup(c,version)
+            job,seeded,status=queue.model_claim(c,kinds,api.now(),token,turn==0 and payload['mode']=='understand_auto_retry')
+            c.commit()
+            if not job:return progress(out['status'] if turn and status=='idle' else status,seeded)
+            ref,_,seq,offset,_,_,_=job
+            db=(home/'LifeLog.sqlite3').as_uri()+'?mode=ro'
+            def checkpoint():
+                if time.monotonic()>=deadline:raise model.Cancelled('background_batch_timeout')
+                try:
+                    lease()
+                    # Read outside the adapter connection's write transaction so
+                    # the current source-change trigger is visible while inference runs.
+                    with contextlib.closing(sqlite3.connect(db,uri=True,timeout=.2)) as probe:
+                        row=probe.execute(f"SELECT 1 FROM {queue.MODEL_TABLE} WHERE ref=? AND owner=? AND last_seq=? AND state='working'",
+                                          (ref,token,seq)).fetchone()
+                    if not row:raise ValueError('来源已更正、隐藏或排除')
+                except (OSError,ValueError,sqlite3.Error) as e:
+                    raise model.Cancelled('background_gate_revoked') from e
             try:
-                lease()
-                # Read outside the adapter connection's write transaction so
-                # the current source-change trigger is visible while inference runs.
-                with contextlib.closing(sqlite3.connect(db,uri=True,timeout=.2)) as probe:
-                    row=probe.execute(f"SELECT 1 FROM {queue.MODEL_TABLE} WHERE ref=? AND owner=? AND last_seq=? AND state='working'",
-                                      (ref,token,seq)).fetchone()
-                if not row:raise ValueError('来源已更正、隐藏或排除')
-            except (OSError,ValueError,sqlite3.Error) as e:
-                raise model.Cancelled('background_gate_revoked') from e
-        try:
-            checkpoint()
-            data=read_projection.extract(c,home,api,stats,ref)
-            if not data:out={'status':'retired'}
-            elif data[0]['record_kind'] not in kinds:out={'status':'retired'}
-            elif not data[1].strip() or data[3]=='metadata':
-                out={'status':'extraction'} # requeued by subsequent recognition update
-            else:
-                args.background_checkpoint=checkpoint
-                out=model.run(c,home,api,stats,args,{'mode':'understand_model','ref':ref,
-                                                    'offset':offset,'confirmed':True})
-                # Adapter independently checks the input hash before writing; an
-                # exception here rolls back its writes together with the queue.
                 checkpoint()
-        except model.Cancelled:
-            c.rollback();out={'status':'cancelled'}
-        except (ValueError,OSError,sqlite3.Error):
-            c.rollback();out={'status':'failed'}
-        finally:
-            if hasattr(args,'background_checkpoint'):del args.background_checkpoint
-        queue.model_finish(c,job,token,api.now(),out)
-        c.commit()
+                data=read_projection.extract(c,home,api,stats,ref)
+                if not data:out={'status':'retired'}
+                elif data[0]['record_kind'] not in kinds:out={'status':'retired'}
+                elif not data[1].strip() or data[3]=='metadata':
+                    out={'status':'extraction'} # requeued by subsequent recognition update
+                else:
+                    args.background_checkpoint=checkpoint
+                    out=model.run(c,home,api,stats,args,{'mode':'understand_model','ref':ref,
+                                                        'offset':offset,'confirmed':True})
+                    # Adapter independently checks the input hash before writing; an
+                    # exception here rolls back its writes together with the queue.
+                    checkpoint()
+            except model.Cancelled:
+                c.rollback();out={'status':'cancelled'}
+            except (ValueError,OSError,sqlite3.Error):
+                c.rollback();out={'status':'failed'}
+            finally:
+                if hasattr(args,'background_checkpoint'):del args.background_checkpoint
+            # Do not hold a DB transaction across pages or an inference call.
+            queue.model_finish(c,job,token,api.now(),out)
+            c.commit()
+            if out['status'] not in ('ready','partial','no_supported_spans','empty','source_window_too_long'):
+                break
         return progress(out['status'],seeded)
     finally:os.close(fd)

@@ -1364,7 +1364,7 @@ def research_request(home,args):
     if incomplete(home) or target.is_symlink() or not target.is_file():
         raise ValueError("资料库未就绪，无法读取活动统计")
     api=sys.modules[__name__]
-    write=mode in ('refresh','publish','report_tick','report_retry','knowledge_refresh','knowledge_alias','understand_model','understand_auto_tick','understand_auto_retry') if args.cmd=='statistics' else mode in ('commit','attest')
+    write=mode in ('refresh','stats_tick','publish','report_tick','report_retry','knowledge_refresh','knowledge_alias','understand_model','understand_auto_tick','understand_auto_retry') if args.cmd=='statistics' else mode in ('commit','attest')
     if write and not args.vault_id:
         raise ValueError("保存研究或派生缓存需要已解锁的加密资料库")
     manager=database(home) if write else contextlib.closing(sqlite3.connect(target.as_uri()+"?mode=ro",uri=True,timeout=2))
@@ -1397,7 +1397,11 @@ def research_request(home,args):
 
 
 def statistics_value(con,module,home,api,args,payload):
+
     mode=payload['mode']
+    if mode=='stats_tick':
+        if set(payload)!={'mode'}:raise ValueError('无效统计准备请求')
+        return module.rollup_tick(con,api)
     if mode in ('understand_auto_tick','understand_auto_retry'):
         return research_worker('background_understanding').run(con,home,api,module,args,payload)
     if mode in ('understand_model','understand_model_read'):
@@ -1475,6 +1479,33 @@ def run(args):
         module=importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         pair=module.read_pair(home/"Daily",args.day)
+        if pair:
+            # A valid pair may still refer to an excluded, superseded or
+            # replaced input. Never expose that stale archive via the viewer.
+            path=home/"LifeLog.sqlite3"
+            fences=visibility_module()
+            with contextlib.closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=2)) as c:
+                c.row_factory=sqlite3.Row
+                c.execute("PRAGMA trusted_schema=OFF")
+                c.execute("PRAGMA query_only=ON")
+                c.execute("BEGIN")
+                start=fences.current(c)
+                if (args.vault_id and not start) or not module.archive_document_visible(c,pair[1]):
+                    pair=None
+                elif pair[1].get('selected_evidence'):
+                    selected=pair[1]['selected_evidence']
+                    if not isinstance(selected,list):raise ValueError("日记线索格式异常")
+                    checked={}
+                    for h in selected:
+                        ref=h['ref']
+                        if ref not in checked:
+                            info=module.meaning.rules.extract(c,home,sys.modules[__name__],module.meaning.stats,
+                                                              ref,day=args.day)
+                            checked[ref]=[{k:v for k,v in e.items() if k!='quote'}
+                                          for e in module.meaning.pages(c,info)]
+                        if h not in checked[ref]:
+                            pair=None;break
+            if fences.fresh(path)!=start:pair=None
         return dict(text=pair[0].decode('utf-8') if pair else '',available=pair is not None)
     if args.cmd in ("statistics","research-study"):
         return research_request(home,args)
@@ -1544,7 +1575,13 @@ def run(args):
                 data=atlas.run(con,home,sys.modules[__name__],args,request)
                 if not args.auto:return data
             con.execute("PRAGMA query_only=ON")
-            return module.run(con,home,sys.modules[__name__],args,request)
+            fences=visibility_module()
+            privacy=fences.current(con)
+            if not privacy:raise ValueError("来源尚未核验")
+            values=module.run(con,home,sys.modules[__name__],args,request)
+            if fences.fresh(home/"LifeLog.sqlite3")!=privacy:
+                raise ValueError("来源已变化，请重新搜索")
+            return values
         if args.cmd in ("analyze","center"):
             spec=importlib.util.spec_from_file_location("_daily",Path(__file__).with_name("analysis.py"))
             module=importlib.util.module_from_spec(spec)

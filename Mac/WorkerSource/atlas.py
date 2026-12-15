@@ -8,6 +8,8 @@ def module(name):
 memory=module('memory')
 GROUNDED_REPLY=True
 daily=module('analysis')
+meaning=module('meaning')
+relations=module('grounded_relations')
 chat_queries=module('chat_queries')
 chat_history=module('chat_history')
 def encode(x):return json.dumps(x,ensure_ascii=False,separators=(',',':'))
@@ -48,15 +50,21 @@ def cards(c,entries,api,guard=None):
  old={i:(s,d) for i,s,d in c.execute('select * from ll_cards')}
  reviews={i:(s,t) for i,s,t in c.execute('select * from ll_review')}
  rows=[];changes=[]
+ selected=meaning.Selections(c,entries,reviews)
  for j,e in enumerate(entries):
     if guard and j%64==0:guard()
     state,edit=reviews.get(e['id'],('',''))
     t=edit or memory.content(e)
     if not t and not state:continue
-    stamp=hashof([5,t,e['at'],e['kind'],state])
+    hints=selected(e)
+    stamp=hashof([6,t,e['at'],e['kind'],state,hints])
     if old.get(e['id'],('',))[0]==stamp:r=json.loads(old[e['id']][1])
     else:
         r=extract(e,t);r['state']=state
+        if hints:
+            r['selected_evidence']=hints
+            r['tags'].extend(('原文线索',key) for key in dict.fromkeys(
+                meaning.LABELS[k] for h in hints for k in h['cues']))
         if e.get('visual'):r['label']='含视觉推测'
         if edit:r['label']='用户纠正'
         changes.append((e['id'],stamp,encode(r)))
@@ -113,12 +121,24 @@ def reports(c,rows,api,guard=None):
     for key in spans(day):windows[key].extend(vs)
  old=dict(c.execute('select period,stamp from ll_reports'))
  keys=set(grouped)|set(windows)
+ # If the last visible source disappeared, don't retain its excerpt in
+ # an orphaned legacy report. Never alter the raw records or originals.
+ if old.keys()-keys:
+    with c:c.executemany("UPDATE ll_reports SET stamp='revoked',data='[]' WHERE period=? AND stamp!='revoked'",
+                         ((k,) for k in old.keys()-keys))
  for key in sorted(keys,reverse=True):
     if guard:guard()
     rs=grouped[key];prior=previous(key);before=grouped.get(prior,[])
     stamp=hashof([3,rs,before,windows[key],windows.get(prior,[])])
     if old.get(key)==stamp:continue
     blocks=[block('记录概览',f'{len(rs)} 条文字资料 · {len(set(r["kind"] for r in rs))} 类来源',[r['id'] for r in rs])]
+    selected=[(r,h) for r in rs for h in r.get('selected_evidence',())]
+    for r,h in selected[:8]:
+        blocks.append(block(r['day']+' · '+r['source']+' · 本机模型选段',meaning.preview(h),
+                            [r['id']],'来源内容，不认定为本人观点或已发生事件'))
+    if len(selected)>8:
+        blocks.append(block('还有选段','本期只列部分原段，其他线索请按来源回查。',
+                            [r['id'] for r,h in selected[8:]],'部分结果'))
     prev=dict(topics(before))
     ranked=topics(rs)
     priority=[pair for pair in ranked if pair[0][0] in ('主题','项目','事件','重要事项','计划','兴趣')]
@@ -156,7 +176,10 @@ def run(c,home,api,args,req):
     if state in ('排除','隐藏'):
         old=c.execute('select correction from ll_review where id=?',(ident,)).fetchone()
         edit=old[0] if old else ''
-    with c:c.execute('insert or replace into ll_review values(?,?,?)',(ident,state,edit if state else ''))
+    with c:
+        c.execute('insert or replace into ll_review values(?,?,?)',(ident,state,edit if state else ''))
+        if meaning.rules.exists(c,'journal_dirty'):
+            c.execute('INSERT OR IGNORE INTO journal_dirty SELECT (at+28800000)/86400000 FROM items WHERE id=?',(ident,))
  private_mode=mode in ('chat','ask','archive','new','revalidate')
  fences=api.visibility_module() if private_mode else None
  privacy=fences.current(c) if private_mode else None
@@ -168,12 +191,16 @@ def run(c,home,api,args,req):
     key,options,turns,content_revision=chat(c,home,api,args,req,fences,privacy)
     rows=[]
  else:
+    view_guard=api.visibility_module() if hasattr(api,'visibility_module') else None
+    view_stamp=view_guard.current(c) if view_guard else None
     entries=api.events(c,home,args.day,all_days=True,memory_only=True)
     memory.visual(c,entries)
     guard=getattr(args,'guard',None)
     allrows=cards(c,entries,api,guard)
     rows=[r for r in allrows if r['state'] not in ('排除','隐藏')]
     periods=reports(c,rows,api,guard) if args.auto or mode in ('period','review') else []
+ if not private_mode and view_guard and (not view_stamp or view_guard.fresh(home/'LifeLog.sqlite3')!=view_stamp):
+    raise ValueError('来源已变化，请重新读取记忆或报告')
  if args.auto:return {}
  if private_mode:
     pass
@@ -188,6 +215,9 @@ def run(c,home,api,args,req):
     for r in allrows:
         if r['state'] in ('隐藏','排除') and req.get('state')!='管理':continue
         blocks.append(block(r['day']+' · '+r['source']+' · '+' / '.join(t for k,t in r['tags'][:4]),r['text'],[r['id']],r['state'] or r['label']))
+        for hint in r.get('selected_evidence',())[:2]:
+            blocks.append(block(r['day']+' · '+r['source']+' · 本地选段',meaning.preview(hint),
+                                [r['id']],'原始来源待核对，不认定为本人观点'))
  result=dict(blocks=blocks,options=options,key=key,count=len(rows),turns=turns,model=daily.model_ready(),free=api.available(home)//1048576)
  if private_mode:
     if fences.fresh(home/'LifeLog.sqlite3')!=privacy:raise ValueError('来源可见性已变化，请重新读取对话')
@@ -565,13 +595,18 @@ def chat(c,home,api,args,req,fences,privacy):
     finally:
         if own:c.rollback()
     if answer is None:answer=reply(home,query,sources)
+    used_model=False
+    if own and scoped and p.get('focus') and sources:
+        # Never hold a read/write transaction across a Qwen process.
+        analysis,used_model=relations.analyze(home,api,args,p['focus'],sources,lambda:fresh()==privacy)
+        if analysis:answer=analysis+'\n\n'+answer
     data=dict(question=question,answer=answer,sources=sources,status='available',plan=p if scoped else None,_privacy=privacy,
               _content=snapshot_content if scoped else None)
     data['answered_ms']=api.now()
     data['answer_basis']=('source_lookup' if ref else 'evidence_review' if scoped and (p['kind'] in ('overview','event') or p.get('recap'))
                            else 'observed_statistics' if scoped else 'source_quotes')
     if scoped:data['_scope_v1']=dict(statistics=revision,input=input_stamp)
-    elif stamp:data['_model_v1']=model
+    if stamp or used_model:data['_model_v1']=model
     extracts=[item.pop('_derived_receipt') for item in sources if '_derived_receipt' in item]
     if extracts:data['_extracts_v1']=extracts
     payload=encode(data)

@@ -13,6 +13,11 @@ _spec.loader.exec_module(media_evidence)
 _spec=importlib.util.spec_from_file_location('behavior_evidence', Path(__file__).with_name('behavior_evidence.py'))
 behavior_evidence=importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(behavior_evidence)
+_spec=importlib.util.spec_from_file_location('_ll_daily_meaning',Path(__file__).with_name('meaning.py'))
+meaning=importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(meaning)
+# Additive coordinates only on newly materialized selections. CP37's commit
+# dirties just that day, not every old archive on upgrade.
 VERSION=5
 DAY=86400000
 CAP={"image":64<<20,"voice":512<<20}
@@ -101,6 +106,17 @@ def extract(c,home,api,engine):
 def summary(c,home,api,day):
     a,b=api.bounds(day)
     items=list(reversed(api.events(c,home,day)))
+    reviews={i:(s,t) for i,s,t in c.execute(
+        'SELECT r.id,r.state,r.correction FROM ll_review r JOIN items i ON i.id=r.id WHERE i.at>=? AND i.at<?',
+        (a,b))} if meaning.rules.exists(c,'ll_review') else {}
+    selected=meaning.Selections(c,items,reviews)
+    anchors=[]
+    for event in items:
+        # The durable archive preserves acquisition originals. A correction
+        # has a different coordinate system; only live Atlas may show it.
+        for h in selected(event):
+            if h['channel']!='correction':
+                anchors.append({k:v for k,v in h.items() if k!='quote'})
     usage=api.sessions(c,day)
     windows=sorted(usage['sessions'],key=lambda x:x['start'])
     for w in windows:
@@ -176,6 +192,7 @@ def summary(c,home,api,day):
     data["media_evidence"]=media_evidence.build(data)
     data["behavior_evidence"]=behavior_evidence.build(data,data["media_evidence"])
     data["outline"]=layers.outline(data)
+    if anchors:data["selected_evidence"]=anchors
     return data,details
 
 def safe(s):
@@ -243,6 +260,11 @@ def render(data,details,api):
         if body:lines+=['    '+s for s in body.splitlines()]
     for s in data['trading']['sources']:
         lines+=['',f"交易记录 · {safe(s['source'])} 已导入 {s['imported_deals']} 笔，"+('未确认全天覆盖。' if s['total_deals'] is None else '来源声明已覆盖全天。')]
+    if data.get('selected_evidence'):
+        lines+=['','## 本机模型选段（原文线索，不是事实认定）','']
+        for h in data['selected_evidence']:
+            a,b=h['span'];ref=h['ref']
+            lines.append(f"- [{ref[:12]}](#{anchor(ref)}) · 第{a+1}至{b}字 · {h['label']}（待核对）")
     lines+=['','## 时间区间','']
     for w in spans:
         lines.append(f"- {clock(w['start'])}–{clock(w['end'])}　{safe(w['device'])} · {safe(w['app'])}　`{w['openID'][:12]}`")

@@ -10,6 +10,11 @@ ENFORCE_PROJECT_ANCHOR=True
 TOPICAL_FLOOR=0.42
 EVIDENCE_POLICY=True
 RELEVANCE_POLICY=True
+# CP40-R1: bounded deterministic reranking, with the real BGE model unchanged.
+# The same logic works when the model is unavailable; no new dependencies.
+CONTRAST_SCOPE=True
+RECORD_CODE=re.compile(r'(?<![a-z0-9_-])[a-z]{1,10}[-_][0-9][a-z0-9_-]{0,22}(?![a-z0-9_-])')
+AMBIGUOUS_RELATION=re.compile(r'不是|没[有能]|未|不要|如果|前提|除非|才|但是|原先|最初|后来|之后|改过|假如')
 NATURAL_QUERY=re.compile(r'[\u3400-\u9fff]{7,}')
 BROAD_QUERY=re.compile(r'还要|还是|或者|分别|同时|以及|对比|怎么变|有没有改|新旧|原来|旧安排|哪些|哪几|有没有.*变|过去|先后')
 # Strict only when the question actually supplies an identity. Natural
@@ -22,7 +27,7 @@ def scoped_identity(q):
  # Identity evidence is matched against the complete original or correction,
  # not against the short embedding window, and never altered by the model.
  titles=tuple(x.strip() for x in QUOTED_TITLE.findall(q) if x.strip())
- keys=tuple(EXPLICIT_KEY.findall(q))
+ keys=tuple(dict.fromkeys(EXPLICIT_KEY.findall(q)+(RECORD_CODE.findall(q) if CONTRAST_SCOPE else [])))
  def permits(text):
     return (all(title in text for title in titles) and
             all(re.search(r'(?<![a-z0-9_-])'+re.escape(key)+r'(?![a-z0-9_-])',text) for key in keys))
@@ -37,16 +42,33 @@ def lexical_fragments(value):
     else:result.update(span[i:i+2] for i in range(len(span)-1))
  return result
 
-def relevant_tail(query,hits):
- # For a natural single-topic question with a strongly supported leader,
- # do not dump the low-similarity semantically associated tail. Keep exact
- # matches and comparisons/multi-source requests, where diverse recall is key.
- if not RELEVANCE_POLICY or ' + ' in query or not NATURAL_QUERY.search(query) or BROAD_QUERY.search(query):
+def relevant_tail(query,hits,support=None):
+ # Explicit matches remain stable. The overlap ranking does not turn a
+ # theme into a co-reference, especially for "which changed" or conditions.
+ if not RELEVANCE_POLICY or ' + ' in query or BROAD_QUERY.search(query):
     return hits
  leader=next((r for _,r in hits),None)
- if not leader or leader['similarity']<.70:return hits
- floor=leader['similarity']-.20
- return [(score,r) for score,r in hits if r['match_reason']!='语义相近' or r['similarity']>=floor]
+ if not leader:return hits
+ out=hits
+ if NATURAL_QUERY.search(query) and leader['similarity']>=.70:
+    floor=leader['similarity']-.20
+    out=[(score,r) for score,r in hits if r['match_reason']!='语义相近' or r['similarity']>=floor]
+ if not CONTRAST_SCOPE or not support or len(out)<2 or AMBIGUOUS_RELATION.search(query):
+    return out
+ if (leader['match_reason']=='原词匹配' and support.get(leader['id'],0)>=.80
+         and len(lexical_fragments(topic_query_or_self(query)))>=4):
+    # If the requested description occurs literally in a single scoped
+    # source, do not pad with records sharing only boilerplate/context.
+    # Another high-similarity or independently supported candidate remains.
+    return [(score,r) for score,r in out if r is leader or r['match_reason']!='语义相近'
+            or r['similarity']>=max(.63,leader['similarity']-.08) or support.get(r['id'],0)>=.43]
+ if leader['similarity']<.70 or project_anchors(query) or support.get(leader['id'],0)<.32:
+    return out
+ return [(score,r) for score,r in out if r is leader or r['match_reason']!='语义相近'
+         or r['similarity']>=max(.53,leader['similarity']-.16) or support.get(r['id'],0)>=.13]
+def topic_query_or_self(q):
+ return topical_query(q) or q
+
 def identity_terms(query):
  # A similarity score is not proof of a specific identifier.
  return [w for w in query.split() if re.search(r'编号|证件号|账号|验证码|单号',w)]
@@ -158,6 +180,14 @@ def intent(raw,source,today):
             start,end=interval;filters.append(key);q=q.replace(key,' ');break
  for key,span in [('凌晨',(0,6)),('早上',(5,10)),('上午',(6,12)),('中午',(11,14)),('下午',(12,18)),('晚上',(18,24))]:
     if key in q:hours=span;q=q.replace(key,' ');filters.append(key);break
+ # A separated trailing source selector is stronger than generic words
+ # in the subject (e.g. audio engineering or screenshot guides). It is not
+ # a workaround for unknown source syntax; non-selector wording stays data.
+ explicit_source=False
+ if CONTRAST_SCOPE and source=='全部':
+    selector=re.search(r'\s+(网页|截图|语音|随记)\s*[?。？]*$',q)
+    if selector:
+        source=selector[1];q=q[:selector.start()];explicit_source=True
  if source=='全部':
     names=[k for k,v in [('截图','截图|截屏'),('语音','语音|录音'),('随记','随记|笔记'),('网页','网页|网站')] if re.search(v,q)]
     if len(names)>1:
@@ -165,7 +195,7 @@ def intent(raw,source,today):
         q=re.sub('截图|截屏|语音|录音|随记|笔记|网页|网站',' ',q)
         q=re.sub(r'\s+(?:以及|和|与|或|、)\s+',' ',q)
  for name,pattern in [('截图','截图|截屏|屏幕快照'),('语音','语音|录音'),('随记','随记|笔记|随手记'),('网页','网页|网站|浏览记录|文章')]:
-    if re.search(pattern,q) and source in ('全部',name):
+    if not explicit_source and re.search(pattern,q) and source in ('全部',name):
         source=name;q=re.sub(pattern,' ',q);break
  if source in SOURCES:filters.append(source)
  q=re.sub(r'我研究过|帮我回顾|所有记录|研究过|我之前看到|看到的|我最近|帮我找一下|帮我找找|帮我找|找一下|找找|帮我查一下|我之前|我曾经|我看过|我浏览过|看过|浏览过|访问过|我说过|我提到过|提到过|提到|讲的是|说的是|讲过|有关|关于|写过|记录过|那一张|那一条|哪一条|有哪些|哪些|哪一张|是什么|在哪里|在哪儿|相关',' ',q)
@@ -338,11 +368,16 @@ def run(con,home,api,args,request):
  raw=request.get('q','').strip()[:240]
  q,source,start,end,hours,filters=intent(raw,request.get('source','全部'),api.local(api.now()).date())
  literal=len(raw)>2 and (raw[0],raw[-1]) in [('“','”'),('"','"')]
+ # Read the same canonical, reversible evidence as the journal and chat.
+ import importlib.util
+ spec=importlib.util.spec_from_file_location('_ll_memory_meaning',Path(__file__).with_name('meaning.py'))
+ meaning=importlib.util.module_from_spec(spec);spec.loader.exec_module(meaning)
  parts={};records=[];blank=0
  devices=[d for d in ('iphone','mac') if not literal and re.search(r'(?<![a-z])'+d+r'(?![a-z])',q)]
  for d in devices:q=q.replace(d,'').strip(' 的');filters+=' · '+d
  reviews={}
  if has_reviews:reviews={i:(s,t) for i,s,t in con.execute('select * from ll_review')}
+ selected=meaning.Selections(con,entries,reviews)
  allowed={k for src in source.split('+') for k in SOURCES.get(src,())}
  for e in entries:
     if getattr(args,'guard',None) and len(parts)%128==0:args.guard()
@@ -351,7 +386,13 @@ def run(con,home,api,args,request):
     t=edit or content(e)
     if edit:e['edited']=edit
     if not t:blank+=1
-    units=list(chunks(t));parts.update(units)
+    # Exact paragraph starts prevent arbitrary chunk boundaries swallowing
+    # negations. Keep original full-document windows and their normal ranking.
+    excerpts=selected(e)
+    units=list(chunks(t))
+    if excerpts:
+        units=list(dict.fromkeys(units+[u for p in excerpts for u in chunks(p['quote'])]))
+    parts.update(units)
     if args.auto or request.get('mode')=='status':continue
     when=api.local(e['at'])
     if allowed and e['kind'] not in allowed:continue
@@ -368,6 +409,20 @@ def run(con,home,api,args,request):
  topical_scores={}
  scores,ready,warning=index(home,parts,'' if literal else q,batch,args.reserve_mib,api.available,{k for _,units in records for k,_ in units},getattr(args,'guard',None),topic,topical_scores)
  hits=[];terms=[w for w in q.split() if w!='+'];grams=lexical_fragments(q)
+ # Document frequencies come only from scoped, visible candidates. Repeated
+ # boilerplate or punctuation cannot outvote a rare two-character clue.
+ # Cap extras independently of the base retrieval budget: failure to
+ # collect enough support leaves the unmodified score and recall policy.
+ normalized={};freq=collections.Counter();support={};topic_grams=lexical_fragments(topic_query_or_self(q))
+ adaptive=(CONTRAST_SCOPE and not literal and bool(grams) and len(records)<=256 and
+           sum(len(p) for _,units in records for _,p in units)<=384_000)
+ if adaptive:
+    for e,units in records:
+        source_text=normalize(e.get('edited') or content(e))
+        normalized[e['id']]=source_text
+        freq.update(grams & lexical_fragments(source_text))
+ weights={g:1.0+math.log((len(records)+1)/(freq[g]+1)) for g in grams} if adaptive else {}
+ denom=sum(weights.values())
  identity=scoped_identity(q) if not literal else None
  for e,units in records:
     best=None
@@ -377,7 +432,8 @@ def run(con,home,api,args,request):
             if pos>=0:best=(1,text[max(0,pos-50):pos+len(q)+90],'精确短语',0.0)
         if ' + ' in q and not literal and terms and all(w in normalize(e.get('edited') or content(e)) for w in terms):
             best=(1,next((part for k,part in units if terms[0] in normalize(part)),''),'原词匹配',0.0)
-        normalized_record=normalize(e.get('edited') or content(e))
+        normalized_record=normalized.get(e['id'])
+        if normalized_record is None:normalized_record=normalize(e.get('edited') or content(e))
         if identity is not None and not identity(normalized_record):continue
         for k,part in ([] if literal else units):
             s=normalize(part);sim=scores.get(k,0)
@@ -385,7 +441,15 @@ def run(con,home,api,args,request):
             if not exact and not semantic_allowed(q,normalized_record,sim,topical_scores.get(k,0),bool(topic)):continue
             # Score only actual lexical overlap within the candidate window.
             lexical=lexical_fragments(s)
-            score=sim+int(exact)+0.32*len(grams&lexical)/max(1,len(grams))
+            overlap=grams&lexical
+            lexical_support=(sum(weights[g] for g in sorted(overlap))/denom) if denom else 0.0
+            score=sim+int(exact)+0.32*len(overlap)/max(1,len(grams))
+            if adaptive and len(records)>1 and not project_anchors(q) and not AMBIGUOUS_RELATION.search(q):
+                score+=.08*lexical_support
+            topic_support=lexical_support
+            if adaptive and topic_grams and topic_grams!=grams:
+                topic_support=len(topic_grams & lexical)/len(topic_grams)
+            if topic_support>support.get(e['id'],0):support[e['id']]=topic_support
             if best is None or score>best[0]:best=(score,part,'原词匹配' if exact else '语义相近',sim)
     elif filters or not raw:
         best=(0,units[0][1] if units else '暂无识别文字','按时间' if filters else '最近记录',0.0)
@@ -403,7 +467,7 @@ def run(con,home,api,args,request):
         entry['identity']=(e['kind'],normalize(e.get('edited') or content(e)) or e['id'])
         hits.append((best[0],entry))
  hits.sort(key=lambda pair:-pair[0])
- if not literal and '+' not in source:hits=relevant_tail(q,hits)
+ if not literal and '+' not in source:hits=relevant_tail(q,hits,support)
  unique={}
  for score,r in hits:
     key=r.pop('identity')
