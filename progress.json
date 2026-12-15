@@ -3,17 +3,35 @@
   "base": "146ead7019b0c246858f10f640899989e94ba6e5",
   "branch": "development/cp15-core-integration",
   "app_version_unchanged": "0.12.0",
-  "tested": {"linux_worker_pass":142,"linux_worker_skip":1,"linux_compat_pass":114,"linux_compat_skip":2},
-  "stages": {
-    "CP11":"real_BGE_320_synthetic_with_160_held_out_and_remaining_false_matches",
-    "CP12":"synthetic_read_only_counts_and_Swift_status_entry",
-    "CP13":"private_tunnel_contract_and_mock_provider_append_only_Notion",
-    "CP14":"read_only_collector_source_and_synthetic_receiver_no_terminal_compilation",
-    "CP15":"cloud_source_candidate_exact_Mac_CI_not_inferred"
+  "tested": {
+    "linux_worker_pass": 142,
+    "linux_worker_skip": 1,
+    "linux_compat_pass": 114,
+    "linux_compat_skip": 2
   },
-  "real_data_used":false,
-  "live_accounts_used":false,
-  "delete_enabled":false,
-  "order_execution":false,
-  "formal_release":false
+  "stages": {
+    "CP11": "real_BGE_320_synthetic_with_160_held_out_and_remaining_false_matches",
+    "CP12": "synthetic_read_only_counts_and_Swift_status_entry",
+    "CP13": "private_tunnel_contract_and_mock_provider_append_only_Notion",
+    "CP14": "read_only_collector_source_and_synthetic_receiver_no_terminal_compilation",
+    "CP15": "cloud_source_candidate_exact_Mac_CI_not_inferred"
+  },
+  "real_data_used": false,
+  "live_accounts_used": false,
+  "delete_enabled": false,
+  "order_execution": false,
+  "formal_release": false,
+  "active_candidate": {
+    "branch": "development/cp16-20-product-candidate",
+    "base_cp15": "03dc143e99de011bbe885dee5912a32c252fe4b0",
+    "cp16_remote_path_checkpoint": "e5c707191e56603b458123789df79586b9a31bf7",
+    "verification": "docs/dev/CP20-PRODUCT-ACCEPTANCE.md",
+    "published_formal_release": false,
+    "real_device_verified": false,
+    "cloud_models": {
+      "bge_held_out": 512,
+      "qwen_scope": "small CPU diagnostics, primarily refusals and citations"
+    },
+    "ci": "required_on_exact_remote_head"
+  }
 }

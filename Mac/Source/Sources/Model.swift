@@ -309,6 +309,7 @@ final class Journal: NSObject, ObservableObject {
     }
     func tick() {
         Task { @MainActor in Archive.shared.step(self); await VoiceSync.shared.scan() }
+        Task { @MainActor in TradingReviewStore.shared.step(paused:self.paused) }
         reconcile()
         if busy {return}
         let today = dayKey(Date())

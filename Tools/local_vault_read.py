@@ -118,10 +118,24 @@ def atomic_policy(path,data):
 
 
 def load_worker(name):
-    path=Path(__file__).resolve().parents[1]/'Mac'/'WorkerSource'/(name+'.py')
+    folder=Path(__file__).resolve().parent
+    if folder.name=='Resources' and folder.parent.name=='Contents' and folder.parent.parent.suffix=='.app':
+        path=folder/(name+'.py')  # Installed, signed bundle: no source-tree fallback.
+    else:
+        path=folder.parent/'Mac'/'WorkerSource'/(name+'.py')
     spec=importlib.util.spec_from_file_location('_ll_local_'+name,path)
     mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
     return mod
+
+
+def typed_views():
+    # -I intentionally ignores script/current directory. Load only this bundled
+    # sibling, never an operator/client supplied import or search path.
+    name='_lifelog_local_typed_views'
+    if name not in sys.modules:
+        spec=importlib.util.spec_from_file_location(name,Path(__file__).resolve().with_name('local_typed_views.py'))
+        mod=importlib.util.module_from_spec(spec);sys.modules[name]=mod;spec.loader.exec_module(mod)
+    return sys.modules[name]
 
 
 class VaultGuard:
@@ -204,24 +218,29 @@ class Gate:
         meta=fixed_dir(self.root).stat()
         require(self.control_id==(meta.st_dev,meta.st_ino))
 
-    def audit(self,result):
+    def audit(self,result,operation="scoped_count"):
         self.check_control()
-        payload=(json.dumps(dict(at=int(self.clock()),operation='scoped_count',result=result),
+        payload=(json.dumps(dict(at=int(self.clock()),operation=operation,result=result),
                             separators=(',',':'))+'\n').encode('ascii')
         with os.fdopen(private_fd(self.root/'audit.ndjson',os.O_WRONLY|os.O_APPEND|os.O_CREAT),'wb',buffering=0) as f:
             require(os.fstat(f.fileno()).st_size+len(payload)<=MAX_AUDIT)
             if f.write(payload)!=len(payload):raise GateDenied()
             os.fsync(f.fileno())
 
-    def grant(self,token,start,end,allowed,ttl):
+    def grant(self,token,start,end,allowed,ttl,typed_sha=None):
         self.check_control()
         require(isinstance(token,str) and TOKEN.fullmatch(token))
         require(0<ttl<=MAX_TTL and 0<=(end-start).days<31)
         _,binding=self.guard.check()
         now=int(self.clock()*1000)
-        atomic_policy(self.policy,dict(schema=POLICY,enabled=True,binding=binding,
-                     token_sha256=digest(token.encode('ascii')),issued_ms=now,expires_ms=now+ttl*1000,
-                     kinds=sorted(allowed),first=start.isoformat(),last=end.isoformat()))
+        policy=dict(schema=POLICY,enabled=True,binding=binding,
+                    token_sha256=digest(token.encode('ascii')),issued_ms=now,expires_ms=now+ttl*1000,
+                    kinds=sorted(allowed),first=start.isoformat(),last=end.isoformat())
+        if typed_sha is not None:
+            plan=self.typed_plan(typed_sha)
+            require(all(start<=date(e['day'])<=end and e['kind'] in allowed for e in plan[1]))
+            policy['typed_projection_sha256']=typed_sha
+        atomic_policy(self.policy,policy)
 
     def revoke(self):
         self.check_control()
@@ -267,10 +286,10 @@ class Gate:
             require(pair is not None)
             rows=pair[1].get('events')
             require(isinstance(rows,list) and len(rows)<=100_000)
-            hidden=set()
+            hidden={i for i, in con.execute("SELECT id FROM items WHERE flags<>'' LIMIT 100001")}
             if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ll_review'").fetchone():
-                hidden={i for i, in con.execute("SELECT id FROM ll_review WHERE state IN ('隐藏','排除') LIMIT 100001")}
-                require(len(hidden)<=100_000)
+                hidden.update(i for i, in con.execute("SELECT id FROM ll_review WHERE state IN ('隐藏','排除') LIMIT 100001"))
+            require(len(hidden)<=100_000)
             count=Counter()
             for row in rows:
                 k=EVENTS.get(row.get('kind'))
@@ -278,6 +297,78 @@ class Gate:
                     count[k]+=1
         return dict(schema=OUT,day=day.isoformat(),records=[dict(kind=k,count=count[k]) for k in sorted(allowed)],
                     total=sum(count.values()))
+
+    def typed_plan(self,expected):
+        mod=typed_views()
+        require(isinstance(expected,str) and re.fullmatch(r'[0-9a-f]{64}',expected))
+        raw=read_private(self.root/mod.PLAN_FILE,mod.MAX_PLAN)
+        require(hmac.compare_digest(digest(raw),expected))
+        return mod.plan(strict_json(raw),date)
+
+    def authorize_typed(self,req):
+        raw,store,allowed=self.authorize((req.token,req.first,req.kinds))
+        policy=strict_json(raw)
+        require(req.last<=date(policy['last']))
+        views,approved=self.typed_plan(policy.get('typed_projection_sha256'))
+        require(req.view in views)
+        return raw,store,approved
+
+    def typed_result(self,store,req,approved):
+        db=store/'LifeLog.sqlite3'
+        info=db.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid==os.getuid() and not info.st_mode&0o077 and info.st_nlink==1)
+        require(not any(os.path.lexists(store/s) for s in ('LifeLog.sqlite3-wal','LifeLog.sqlite3-shm')))
+        worker=load_worker('analysis')
+        with contextlib.closing(sqlite3.connect(db.as_uri()+'?mode=ro',uri=True,timeout=1)) as con:
+            con.execute('PRAGMA query_only=ON')
+            con.execute('PRAGMA trusted_schema=OFF')
+            con.execute('PRAGMA temp_store=MEMORY')
+            require(con.execute('PRAGMA user_version').fetchone()==(3,))
+            require(con.execute('PRAGMA journal_mode').fetchone()[0]=='delete')
+            con.execute('BEGIN')
+            hidden={i for i, in con.execute("SELECT id FROM items WHERE flags<>'' LIMIT 100001")}
+            if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ll_review'").fetchone():
+                hidden.update(i for i, in con.execute("SELECT id FROM ll_review WHERE state<>'' LIMIT 100001"))
+            require(len(hidden)<=100_000)
+            documents={}
+            for day in req.days():
+                pair=worker.read_pair(store/'Daily',day,con)
+                if pair:documents[day]=pair[1]
+            return typed_views().render(req,approved,documents,hidden,EVENTS)
+
+    def status(self):
+        self.check_control()
+        if not self.policy.exists():return dict(status='not_configured')
+        p=strict_json(read_private(self.policy))
+        if p.get('enabled') is not True:return dict(status='disabled')
+        expires=p.get('expires_ms')
+        if type(expires) is not int or int(self.clock()*1000)>=expires:return dict(status='expired')
+        try:
+            _,binding=self.guard.check()
+            require(binding==p.get('binding'))
+        except (OSError,ValueError,subprocess.SubprocessError):
+            return dict(status='inactive_vault_or_session')
+        expected=p.get('typed_projection_sha256')
+        try:
+            views=sorted(self.typed_plan(expected)[0]) if expected else []
+        except (OSError,ValueError,TypeError,KeyError):
+            return dict(status='typed_projection_changed',counts_only=True)
+        return dict(status='configured',first=date(p['first']).isoformat(),last=date(p['last']).isoformat(),
+                    expires_ms=expires,kinds=sorted(kinds(p['kinds'])),typed_views=views)
+
+    def history(self):
+        self.check_control()
+        if not os.path.lexists(self.root/'audit.ndjson'):return dict(events=[])
+        lines=read_private(self.root/'audit.ndjson',MAX_AUDIT).splitlines()[-50:]
+        permitted=typed_views().VIEWS.keys()|{'scoped_count'}
+        events=[]
+        for raw in lines:
+            row=strict_json(raw)
+            require(isinstance(row,dict) and set(row)=={'at','operation','result'}
+                    and type(row['at']) is int and row['operation'] in permitted
+                    and row['result'] in ('allowed','denied'))
+            events.append(row)
+        return dict(events=events)
 
     def query(self,request):
         self.check_control()
@@ -294,24 +385,38 @@ class Gate:
             lock.seek(0);lock.truncate()
             if lock.write(str(now).encode('ascii'))!=len(str(now)):raise GateDenied()
             os.fsync(lock.fileno())
+            operation='scoped_count'
             try:
-                args=check_request(request)
-                first,store,allowed=self.authorize(args)
-                out=self.count(store,args[1],allowed)
-                second,same,scope=self.authorize(args)
-                require(first==second and store==same and scope==allowed)
-                self.audit('allowed')
+                if isinstance(request,dict) and 'view' in request:
+                    req=typed_views().request(request,date,kinds,TOKEN)
+                    operation=req.view
+                    authorize=lambda:self.authorize_typed(req)
+                    read=lambda root,scope:self.typed_result(root,req,scope)
+                else:
+                    args=check_request(request)
+                    authorize=lambda:self.authorize(args)
+                    read=lambda root,scope:self.count(root,args[1],scope)
+                first,store,scope=authorize()
+                out=read(store,scope)
+                # This records an authorized attempt, not a delivery receipt:
+                # the post-audit checks below can still suppress the response.
+                self.audit('allowed',operation)
+                require((first,store,scope)==authorize())
+                # Verify current visible content/counts, not a stale snapshot,
+                # if the archive or review changes during audit.
+                require(out==read(store,scope))
+                require((first,store,scope)==authorize())
                 self.check_control()
                 require(read_private(self.policy)==first and int(self.clock()*1000)<strict_json(first)['expires_ms'])
                 return out
             except (OSError,ValueError,TypeError,AttributeError,KeyError,sqlite3.Error,subprocess.SubprocessError,RecursionError):
-                with contextlib.suppress(OSError,ValueError):self.audit('denied')
+                with contextlib.suppress(OSError,ValueError):self.audit('denied',operation)
                 raise GateDenied() from None
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('command',choices=['grant','revoke','query'])
+    p.add_argument('command',choices=['grant','revoke','query','status','history'])
     p.add_argument('--control',required=True,help='existing private local control directory')
     p.add_argument('--vault-root','--vault',required=True,help='operator-selected root; never accepted from query JSON')
     modes=p.add_mutually_exclusive_group(required=True)
@@ -320,17 +425,20 @@ def main():
     p.add_argument('--from-day');p.add_argument('--through-day')
     p.add_argument('--kind',action='append',choices=sorted(KINDS))
     p.add_argument('--ttl',type=int,default=120)
+    p.add_argument('--typed-plan-sha256',help='SHA-256 of reviewed, private typed_projection.json; omitted for counts-only')
     a=p.parse_args()
     try:
         guard=VaultGuard(a.vault_root,'synthetic' if a.synthetic else 'live',a.live_app_pid)
         gate=Gate(a.control,guard)
         if a.command=='revoke':
             gate.revoke();out={'enabled':False}
+        elif a.command=='status':out=gate.status()
+        elif a.command=='history':out=gate.history()
         else:
             raw=sys.stdin.buffer.readline(MAX_INPUT+1)
             require(0<len(raw)<=MAX_INPUT)
             if a.command=='grant':
-                gate.grant(raw.rstrip(b'\n').decode('ascii'),date(a.from_day),date(a.through_day),kinds(a.kind),a.ttl)
+                gate.grant(raw.rstrip(b'\n').decode('ascii'),date(a.from_day),date(a.through_day),kinds(a.kind),a.ttl,a.typed_plan_sha256)
                 out={'enabled':True}
             else:out=gate.query(strict_json(raw))
     except (OSError,ValueError,TypeError,AttributeError,KeyError,sqlite3.Error,subprocess.SubprocessError,RecursionError):

@@ -4,3 +4,8 @@
 - Verify `shasum -a 256 -c SHA256SUMS` in Source. Read `docs/dev/PROGRESS.md`, `docs/dev/TEST-REPORT.md`, `docs/dev/CP15-SECURITY.md`, and `docs/AGENT-HANDOFF.md`.
 - Re-run with `unshare -Urn bash Tools/check_local_acceptance.sh` and `unshare -Urn python3 -IB -m unittest discover -s Tests` on Linux. The CP11 model bench is separate: `PYTHONPATH=<verified-runtime> OPENBLAS_NUM_THREADS=1 unshare -Urn python3 -B Mac/bench_cp11.py --phase held-out --policy Mac/fixtures/semantic_cn_v1.policy.json --model-dir <verified-model>`. Use fixed artifact hashes in `Mac/bench140_bge_linux.py`; no weights in the ZIP.
 - Docs and ZIP are not authorization to connect real accounts or user's computer. No auto-deletion, order execution, forced main merge or formal release. Preserve the independent test split and unresolved known issues.
+
+## CP20 candidate
+- Base: CP15 `03dc143e99de011bbe885dee5912a32c252fe4b0`; use newest verified `development/cp16-20-product-candidate`.
+- Portable acceptance: [CP20 product matrix](docs/dev/CP20-PRODUCT-ACCEPTANCE.md), [test report](docs/dev/TEST-REPORT.md), [external operator controls](docs/validation/0.22-typed-local-views.md), [MT5 deployment and limits](docs/validation/0.16-mt5-passive.md).
+- Restore from archive Source or apply the included binary-safe text patch at the documented base; verify manifests first. Preserve the frozen benchmarks and independent split. Exact Actions run/head and actual user-device acceptance must be verified separately. No main merge, formal release, private connection or automatic deletion authorized.

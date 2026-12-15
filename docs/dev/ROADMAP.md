@@ -11,3 +11,5 @@ Requirement order follows the long-cycle charter. Planning numbers do not change
 | 0.17 retention | read-only preview and content hashes | Add verified/blocked states and isolated recovery evidence; default deletion off; no raw personal files |
 | 0.18 long-running | incremental workers, disposable regression fixtures | Synthetic load, wait/lock, storage growth and failure metrics; actual Mac power/sleep not implied |
 | 1.0 external AI | structured local archive, read-only export | User-scoped access, revocation, redaction and audit tested with mocks; not a dependency of local operation and no user-data upload |
+## CP16–CP20 disposition
+Portable product flows and model quality are versioned with the candidate. Native Mac runner/isolated user-device acceptance, eligible ChatGPT private tunnel, iPhone private remote flow, vault-bound Notion dispatch, passive MT5 demo and authenticated time proofs remain separate gates; no formal merge or release. Add a real-world-inspired, independently curated benchmark before treating retrieval scores as production quality.

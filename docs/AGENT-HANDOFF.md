@@ -41,3 +41,6 @@ Start with [RESUME](../RESUME.md) and [release audit](dev/RELEASE-AUDIT.md). The
 ### CP15 candidate
 
 The same CP10 basis is 146ead7, with published cloud candidate artifact [16854456597](https://github.com/joemaskff-blip/LifeLog-Local/actions/runs/49487292185/artifacts/16854456597) (expires 2026-12-22 UTC). For CP15 resume from the exact candidate branch head or validated private source checkpoint. Start at [progress](dev/PROGRESS.md), [tests](dev/TEST-REPORT.md), [security](dev/CP15-SECURITY.md), and [operator setup](validation/0.21-external-adapters.md). Read the delivered result for *this* CI run before announcing a Mac artifact. Right now no real MT5, OpenAI, Notion or user-vault connections have been authorized.
+
+### CP20 integrated source candidate
+Start with [CP20 product acceptance](dev/CP20-PRODUCT-ACCEPTANCE.md) and [RESUME](../RESUME.md). Fetch the exact head from `development/cp16-20-product-candidate` and associate the matching Actions run, not the older CP10 artifact or the failed CP15 current-Mac job. Full protection lifecycle, live private accounts, iPhone, MetaEditor, native GUI/resource behavior still need independent acceptance. Retain all original evidence and keep external access/auto-delete off.

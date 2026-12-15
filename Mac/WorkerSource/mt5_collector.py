@@ -26,13 +26,16 @@ except ImportError:
 
 CHUNK_LIMIT = 65536
 FOLDER_LIMIT = 4096
+SCOPE_ID = re.compile(r"[a-f0-9]{32}\Z")
 FRAMES = trade_lifecycle.trade_replay.INTERVALS
 TIME_LIMIT = 253402300799999  # last representable datetime millisecond
 GAPS = frozenset(("deal_unreadable", "deal_fields_unreadable", "deal_reference_missing",
     "broker_removed_history", "host_clock_regressed", "local_queue_overflow",
     "collector_started_history_unverified", "terminal_disconnected",
     "terminal_reconnected_history_unverified", "collector_stopped", "snapshot_fields_unreadable",
-    "market_series_unready", "market_fields_unreadable", "market_window_gap_or_closed_session"))
+    "market_series_unready", "market_fields_unreadable", "market_window_gap_or_closed_session",
+    "account_binding_changed", "history_reconnect_backfill_read", "history_backfill_truncated",
+    "history_backfill_unavailable", "realtime_quote_unavailable"))
 USER_REASONS = frozenset(("manual", "stop_loss", "take_profit", ""))
 EPOCH = re.compile(r"[a-f0-9]{9,24}\Z")
 SIGNED = re.compile(r"-?[0-9]{1,15}(?:\.[0-9]{1,10})?\Z")
@@ -52,16 +55,21 @@ def scope(source, symbol):
         raise ValueError("expected source alias and exact symbol")
 
 
-def parse_chunk(blob, filename, source, symbol):
+def parse_chunk(blob, filename, source, symbol, binding=None):
     scope(source,symbol)
     if not isinstance(blob, bytes) or len(blob)>CHUNK_LIMIT or not blob.endswith(b"\n"):
         raise ValueError("incomplete or oversized chunk")
     lines = [row.split("\t") for row in blob.decode("ascii").splitlines()]
-    if len(lines)<3 or len(lines[0])!=6:
+    if len(lines)<3 or len(lines[0]) not in (6,7):
         raise ValueError("invalid header")
-    magic, alias, instrument, epoch, seq, count = lines[0]
+    magic, alias, instrument, epoch, seq, count = lines[0][:6]
+    expected="LIFELOG-MT5-1" if binding is None else "LIFELOG-MT5-2"
+    if (magic!=expected or (binding is None and len(lines[0])!=6)
+            or (binding is not None and (not SCOPE_ID.fullmatch(binding)
+                                         or len(lines[0])!=7 or lines[0][6]!=binding))):
+        raise ValueError("collector binding or packet version mismatch")
     seq, count = number(seq,1,2147483647), number(count,1,65)
-    if ((magic,alias,instrument)!=("LIFELOG-MT5-1",source,symbol) or not EPOCH.fullmatch(epoch)
+    if ((alias,instrument)!=(source,symbol) or not EPOCH.fullmatch(epoch)
             or filename != f"{source}-{epoch}-{seq:010d}.llmt5" or len(lines)!=count+2
             or lines[-1]!=["END",str(count)]):
         raise ValueError("chunk identity, sequence or footer mismatch")
@@ -75,7 +83,7 @@ def parse_chunk(blob, filename, source, symbol):
             records.append(dict(kind="deal",deal_id=mt5_history.ident(deal),order_id=mt5_history.ident(order),
                 position_id=mt5_history.ident(position),symbol=sym,raw_server_ms=number(raw,1),terminal_seen_upper_ms=int(seen),
                 side=side,entry=entry,volume=mt5_history.quantity(volume),price=mt5_history.quantity(price),reason=reason))
-        elif row[0]=="B" and len(row)==9:
+        elif row[0] in ("B","U") and len(row)==9 and (row[0]=="B" or binding is not None):
             _,frame,sym,raw,seen,*prices=row
             if sym!=symbol or frame not in FRAMES or number(seen,999)%1000!=999:
                 raise ValueError("invalid bar identity or observation")
@@ -84,8 +92,17 @@ def parse_chunk(blob, filename, source, symbol):
             native_open=number(raw,1)
             if not l<=min(o,c)<=max(o,c)<=h or native_open%1000:
                 raise ValueError("invalid OHLC or broker bar time")
-            records.append(dict(kind="bar",frame=frame,symbol=sym,raw_open_ms=native_open,
+            records.append(dict(kind="bar" if row[0]=="B" else "developing",frame=frame,symbol=sym,raw_open_ms=native_open,
                                 terminal_seen_upper_ms=int(seen),ohlc=sequence))
+        elif row[0]=="Q" and len(row)==7 and binding is not None:
+            _,sym,raw,seen,bid,ask,last=row
+            if sym!=symbol or number(seen,999)%1000!=999 or not (bid or ask or last):
+                raise ValueError("invalid realtime quote")
+            bid,ask,last=(mt5_history.quantity(v) if v else None for v in (bid,ask,last))
+            if bid and ask and decimal.Decimal(bid)>decimal.Decimal(ask):
+                raise ValueError("crossed quote")
+            records.append(dict(kind="quote",symbol=sym,raw_tick_ms=number(raw,1),
+                                terminal_seen_upper_ms=int(seen),bid=bid,ask=ask,last=last))
         elif row[0]=="S" and len(row)==8:
             _, kind, sym, order, ticket, seen, sl, tp = row
             if (sym!=symbol or kind not in ("order_add","order_update","order_delete","position")
@@ -108,17 +125,34 @@ def schema(db):
     db.execute("""CREATE TABLE IF NOT EXISTS collector_file_cache(
       source TEXT NOT NULL,symbol TEXT NOT NULL,name TEXT NOT NULL,stamp TEXT NOT NULL,
       PRIMARY KEY(source,symbol,name))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS collector_chunk_clock(
+      source TEXT NOT NULL,symbol TEXT NOT NULL,epoch TEXT NOT NULL,seq INTEGER NOT NULL,lo INTEGER,hi INTEGER,
+      PRIMARY KEY(source,symbol,epoch,seq))""")
+    db.execute("""CREATE INDEX IF NOT EXISTS collector_scope_clock
+      ON collector_chunk_clock(source,symbol,lo,hi)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS collector_row_refs(
+      source TEXT NOT NULL,symbol TEXT NOT NULL,epoch TEXT NOT NULL,seq INTEGER NOT NULL,idx INTEGER NOT NULL,kind TEXT NOT NULL,seen INTEGER NOT NULL,
+      PRIMARY KEY(source,symbol,epoch,seq,idx))""")
+    db.execute("CREATE INDEX IF NOT EXISTS collector_read_refs ON collector_row_refs(source,symbol,kind,seen)")
+    db.execute("""CREATE TABLE IF NOT EXISTS collector_bindings(
+      source TEXT PRIMARY KEY,symbol TEXT NOT NULL,binding TEXT NOT NULL)""")
     db.commit()
 
 
-def receive(db, folder, source, symbol):
+def receive(db, folder, source, symbol, binding=None):
     """Only opens explicitly selected local files, never follows symlinks."""
     scope(source,symbol)
     schema(db)
+    if binding is not None and not SCOPE_ID.fullmatch(binding):
+        raise ValueError("collector binding format invalid")
+    configured=db.execute("SELECT symbol,binding FROM collector_bindings WHERE source=?",(source,)).fetchone()
+    if configured and tuple(configured)!=(symbol,binding):
+        raise ValueError("collector source already belongs to another scope")
+    cache_source=source if binding is None else source+":"+binding
     accepted=duplicate=rejected=0
-    cached=dict(db.execute("SELECT name,stamp FROM collector_file_cache WHERE source=? AND symbol=?",(source,symbol)))
+    cached=dict(db.execute("SELECT name,stamp FROM collector_file_cache WHERE source=? AND symbol=?",(cache_source,symbol)))
     token=re.compile(re.escape(source)+r"-[a-f0-9]{9,24}-[0-9]{10}\.llmt5\Z")
-    directory=os.open(folder,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    directory=os.dup(folder) if type(folder) is int else os.open(folder,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:
         names=[]
         with os.scandir(directory) as iterator:
@@ -142,10 +176,14 @@ def receive(db, folder, source, symbol):
                     after=os.fstat(fd.fileno())
                     if (len(blob),after.st_mtime_ns,after.st_ctime_ns)!=(before.st_size,before.st_mtime_ns,before.st_ctime_ns):
                         raise ValueError("unstable packet")
-                epoch,seq,records=parse_chunk(blob,name,source,symbol)
+                epoch,seq,records=parse_chunk(blob,name,source,symbol,binding)
                 digest=hashlib.sha256(blob).hexdigest()
                 with db:
                     db.execute("BEGIN IMMEDIATE")
+                    if binding is not None:
+                        db.execute("INSERT OR IGNORE INTO collector_bindings VALUES(?,?,?)",(source,symbol,binding))
+                        bound=db.execute("SELECT symbol,binding FROM collector_bindings WHERE source=?",(source,)).fetchone()
+                        if tuple(bound)!=(symbol,binding):raise ValueError("collector scope collision")
                     prior=db.execute("SELECT sha256 FROM collector_chunks WHERE source=? AND symbol=? AND epoch=? AND seq=?",
                                     (source,symbol,epoch,seq)).fetchone()
                     if prior:
@@ -156,8 +194,15 @@ def receive(db, folder, source, symbol):
                         db.execute("INSERT INTO collector_chunks VALUES(?,?,?,?,?,?)",
                                    (source,symbol,epoch,seq,digest,json.dumps(records,sort_keys=True)))
                         accepted+=1
+                    times=[row["terminal_seen_upper_ms"] for row in records]
+                    db.execute("INSERT OR IGNORE INTO collector_chunk_clock VALUES(?,?,?,?,?,?)",
+                               (source,symbol,epoch,seq,min(times),max(times)))
+                    if binding is not None:
+                        db.executemany("INSERT OR IGNORE INTO collector_row_refs VALUES(?,?,?,?,?,?,?)",
+                            [(source,symbol,epoch,seq,i,row["kind"],row["terminal_seen_upper_ms"])
+                             for i,row in enumerate(records)])
                     db.execute("INSERT OR REPLACE INTO collector_file_cache VALUES(?,?,?,?)",
-                               (source,symbol,name,stamp))
+                               (cache_source,symbol,name,stamp))
             except (ValueError,OSError):
                 rejected+=1
     finally:

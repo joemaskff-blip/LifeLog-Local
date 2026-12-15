@@ -619,6 +619,7 @@ struct Dashboard: View {
                         Text(duration(r.stats[i].elapsed)).monospacedDigit()
                     }
                 }
+                DisclosureGroup("交易复盘 · 自动收件与证据") {TradingReview()}
                 DisclosureGroup("交易历史 · 只读导入") {
                     Text(r.trading.observed_app ? "有 MT5 应用开关记录" : "未观测到 MT5 应用开关").font(.caption)
                     if r.trading.sources.isEmpty {
@@ -646,18 +647,7 @@ struct Dashboard: View {
             }
         }
         group("语音随记","waveform") {VoicePanel(log:log)}
-        group("外部只读访问","lock.shield") {
-            DisclosureGroup("本机授权（高级）") {
-                VStack(alignment:.leading,spacing:6) {
-                    Text("默认不开放。LifeLog 不会启动分享服务，也不会保存或展示令牌。")
-                    Text("需在本机终端显式授权，仅返回所选日期和类别的记录数量。退出并锁定后不可读取，重新打开应用需要重新授权。")
-                    if Worker.vaultID != nil {
-                        Text(verbatim:"当前 LifeLog 进程 ID：\(ProcessInfo.processInfo.processIdentifier)").textSelection(.enabled)
-                    }
-                    Text(verbatim:"授权、查询和撤销说明：docs/validation/0.20-local-read.md").textSelection(.enabled)
-                }.font(.caption).foregroundStyle(.secondary)
-            }
-        }
+        group("外部只读访问","lock.shield") { LocalReadSettings() }
         group("采集保护","hand.raised") {
             Toggle("登录时启动",isOn:Binding(get:{log.atLogin},set:{log.setLogin($0)}))
             if !log.loginMessage.isEmpty {Text(log.loginMessage).font(.caption).foregroundColor(.orange)}

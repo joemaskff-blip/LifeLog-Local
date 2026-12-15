@@ -1205,6 +1205,8 @@ def run(args):
             vault.lock(root,disk_image)
             return {"locked":True}
         return vault.unlock(root,args.cmd=="vault-create",secret_input(),disk_image)
+    if args.cmd=="trade-intake" and not args.vault_id:
+        raise ValueError("交易收件只能在已解锁的加密资料库运行")
     if args.vault_id:
         target=Path(args.home).absolute()
         store=vault.checked_target(target,args.cmd,args.vault_id)
@@ -1248,6 +1250,12 @@ def run(args):
                 atlas=importlib.util.module_from_spec(spec);spec.loader.exec_module(atlas)
                 return atlas.run(con,home,sys.modules[__name__],args,request)
     with database(home) as con:
+        if args.cmd=="trade-intake":
+            raw=sys.stdin.buffer.read(16385)
+            if len(raw)>16384:raise ValueError("交易请求超过长度限制")
+            spec=importlib.util.spec_from_file_location("_trade_intake",Path(__file__).with_name("trade_intake.py"))
+            service=importlib.util.module_from_spec(spec);spec.loader.exec_module(service)
+            return service.run(con,home,args,json.loads(raw),sys.modules[__name__])
         if args.cmd=="memory":
             spec=importlib.util.spec_from_file_location("_memory",Path(__file__).with_name("memory.py"))
             module=importlib.util.module_from_spec(spec)
@@ -1326,7 +1334,7 @@ def run(args):
 def main():
     os.umask(0o077)
     p=argparse.ArgumentParser()
-    p.add_argument("cmd",choices=["memory","center","analyze","archive-read","hold-batches","retry-held","vault-open","vault-create","vault-lock","seal","unseal","decide","drain","scan","list","daily","log","backup","ocr-control","ocr-run","mt5-import","mt5-day","audit","receipts","restore"])
+    p.add_argument("cmd",choices=["memory","center","analyze","archive-read","hold-batches","retry-held","vault-open","vault-create","vault-lock","seal","unseal","decide","drain","scan","list","daily","log","backup","ocr-control","ocr-run","trade-intake","mt5-import","mt5-day","audit","receipts","restore"])
     p.add_argument("--home",required=True)
     p.add_argument("--vault-id")
     p.add_argument("--item")

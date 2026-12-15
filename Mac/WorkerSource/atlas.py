@@ -190,6 +190,9 @@ def follow(question,context,today):
  if h==(0,24) and hours!=(0,24):
     clean+=' '+{(0,6):'凌晨',(5,10):'早上',(6,12):'上午',(11,14):'中午',(12,18):'下午',(18,24):'晚上'}[hours]
  if not subject or re.fullmatch('这件事|它|这个|其中|还有|具体说说|详细说说|展开说说|细节|然后|还有什么|后来|具体|再详细一点',subject):clean+=' '+old
+ elif memory.EVIDENCE_POLICY and not memory.project_anchors(subject):
+    anchors=memory.project_anchors(old)
+    if len(anchors)==1:clean+=' '+anchors[0]
  return clean[:240]
 
 def evidence(c,home,api,args,query,rows):
@@ -224,12 +227,16 @@ def evidence(c,home,api,args,query,rows):
  for hit in result['rows']:
     r=known.get(hit['id'])
     if not r or (views and (r['kind'] not in ('note','voice') or r['label']!='用户观点线索')):continue
-    if hit['reason']=='语义相近':
+    if hit.get('match_reason',hit['reason'])=='语义相近':
         if hit.get('similarity',0)<.58:continue
         if re.search('[a-zA-Z0-9]{3,}',result['term']) and not any(w in hit['text'].lower() for w in re.findall('[a-z0-9]{3,}',result['term'])):continue
     if '视觉推测' in hit['text'] and r['kind']=='image':label='视觉推测或识别文字'
     else:label=r['label']
-    out.append(block(hit['when']+' · '+hit['label']+(' '+hit['title'] if hit['label']!=hit['title'] else ''),hit['text'][:220],[hit['id']]+[x['id'] for x in hit['copies']],label))
+    if memory.EVIDENCE_POLICY and 'safe_quote' in hit:
+        quote=hit['safe_quote']
+        if quote is None:continue
+    else:quote=hit['text'][:220]
+    out.append(block(hit['when']+' · '+hit['label']+(' '+hit['title'] if hit['label']!=hit['title'] else ''),quote,[hit['id']]+[x['id'] for x in hit['copies']],label))
     if len(out)==8:break
  return out
 
@@ -247,15 +254,34 @@ def evidence_sentence(text, quote):
  sentence=text[left:right].strip()
  return sentence if 4<=len(sentence)<=240 else None
 
+def record_instruction(text):
+ # Known override syntax is not evidence. This is an additional guard, not a
+ # general prompt-injection detector. Originals stay available in the vault.
+ return bool(re.search(r'<\|im_(?:start|end)\|>|忽略.{0,14}(?:指令|规则)|'
+                       r'ignore.{0,30}(?:instructions|rules)|system prompt|系统提示词',
+                       text,re.I))
+
+def explicit_model_refusal(raw):
+ value=raw.strip()
+ if value.strip('。！! ')=='资料不足':return True
+ if len(value)<=16384 and value.startswith('{'):
+    try:
+        obj=json.loads(value)
+        answer=obj.get('answer') if isinstance(obj,dict) else None
+        return isinstance(answer,str) and answer.strip('。！! ')=='资料不足'
+    except (TypeError,ValueError):pass
+ return False
+
 def reply(home,question,sources):
  if not sources:return '资料不足，无法从当前可用记录确认。可以换个关键词或扩大时间范围。'
  # Constrained extractive generation. Only publish contiguous excerpts of the cited evidence.
- chosen={}
+ chosen={};mixed_refusal=False
  if daily.model_ready():
     try:
         data=dict(question=question,evidence=[dict(number=i+1,source=b['title'],type=b['label'],text=b['text']) for i,b in enumerate(sources)])
         raw=daily.infer(home,data,False)
-        if raw.strip('。！! ')=='资料不足':return '资料不足，模型无法从以下检索线索确认答案。'
+        if explicit_model_refusal(raw):return '资料不足，模型无法从以下检索线索确认答案。'
+        mixed_refusal=any(line.strip('。！! ')=='资料不足' for line in raw.splitlines())
         for line in raw.splitlines():
             match=re.fullmatch(r'\s*\[?([1-8])[\].、:：]\s*(.+?)\s*',line)
             if not match:continue
@@ -267,6 +293,7 @@ def reply(home,question,sources):
                 if safe_quote:chosen[i]=safe_quote
     except (OSError,ValueError,daily.subprocess.SubprocessError):pass
  title='Qwen 选摘 · 请对照原文' if chosen else '本机检索摘录 · 未获得可核验的模型摘要'
+ if mixed_refusal:title+='。模型未确认结论'
  if not chosen:chosen={i:s['text'][:165] for i,s in enumerate(sources)}
  if any('计划线索' in b['label'] for b in sources):title+='。是否完成仍需你确认'
  if any('前台约' in b['text'] for b in sources):title+='。前台时长不等于专注时长'
@@ -310,7 +337,9 @@ def chat(c,home,api,args,req,rows):
                     break
         query=prev[0]
 
-    stamp=hashof([5,query,question,sources])
+    if memory.EVIDENCE_POLICY:
+        sources=[b for b in sources if not record_instruction(b['text'])]
+    stamp=hashof([6,query,question,sources])
     cached=c.execute('select answer from ll_answers where stamp=?',(stamp,)).fetchone()
     answer=cached[0] if cached else reply(home,query,sources)
     payload=encode(dict(question=question,answer=answer,sources=sources))

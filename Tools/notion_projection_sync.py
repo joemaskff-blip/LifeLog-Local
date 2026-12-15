@@ -47,6 +47,10 @@ def init_ledger(c):
         export_id TEXT PRIMARY KEY,parent TEXT NOT NULL,scope_id TEXT NOT NULL,
         state TEXT NOT NULL,block_id TEXT,revoked INTEGER NOT NULL DEFAULT 0)""")
     c.execute("CREATE TABLE IF NOT EXISTS notion_revoked_scopes(scope_id TEXT PRIMARY KEY)")
+    c.execute("""CREATE TABLE IF NOT EXISTS notion_queue(
+        export_id TEXT PRIMARY KEY, parent TEXT NOT NULL, scope_id TEXT NOT NULL,
+        kind TEXT NOT NULL, day TEXT NOT NULL, selection_id TEXT NOT NULL,
+        approved_hash TEXT NOT NULL, queued_at INTEGER NOT NULL)""")
     c.commit()
 
 
@@ -131,7 +135,7 @@ class AppendOnly:
             seen.add(cursor)
         raise SyncError("reconciliation limit; no new writes")
 
-    def delivery(self, packet):
+    def projected(self,packet):
         # Export requires an explicit, separate selection of the exact short text.
         if (not isinstance(packet,dict) or set(packet)-{"kind","day","selection_id","text","approved_sha256"}
                 or packet.get("kind") not in KINDS):
@@ -143,12 +147,59 @@ class AppendOnly:
                 or SENSITIVE.search(text) or packet.get("approved_sha256")!=hash_text(text)):
             raise SyncError("content is outside approval or safety filter")
         content_hash=hash_text(text)
+        return kind,day,ident,text,content_hash
+
+    def scoped_key(self,kind,day,ident,content_hash):
         authorized=self.authorize(kind,day,ident,content_hash)
+        key=hash_text("\0".join((authorized[0],kind,day,ident,content_hash)))
+        return authorized,key
+
+    def enqueue(self,packet):
+        """Durably stage the local approval identity only, not the projected text."""
+        kind,day,ident,_text,content_hash=self.projected(packet)
+        (parent,scope,_),key=self.scoped_key(kind,day,ident,content_hash)
+        with self.c:
+            self.c.execute("""INSERT OR IGNORE INTO notion_queue(export_id,parent,scope_id,kind,day,selection_id,approved_hash,queued_at)
+                VALUES(?,?,?,?,?,?,?,?)""",(key,parent,scope,kind,day,ident,content_hash,int(self.clock()*1000)))
+            row=self.c.execute("SELECT parent,scope_id,kind,day,selection_id,approved_hash FROM notion_queue WHERE export_id=?",(key,)).fetchone()
+        if tuple(row)!=(parent,scope,kind,day,ident,content_hash):raise SyncError("queue identity already bound")
+        return {"export_id":key,"state":"queued"}
+
+    def queue_status(self,scope):
+        """An explicit local status call; never queries the provider or echoes content."""
+        scope=uuid_string(scope)
+        rows=self.c.execute("""SELECT q.export_id,q.kind,q.day,q.queued_at,
+            CASE WHEN v.scope_id IS NOT NULL OR COALESCE(e.revoked,0)<>0 THEN 'revoked'
+                 WHEN e.state='sending' THEN 'needs_reconciliation'
+                 WHEN e.state='sent' THEN 'delivered' ELSE 'queued' END
+            FROM notion_queue q LEFT JOIN notion_exports e ON e.export_id=q.export_id AND e.scope_id=q.scope_id
+            LEFT JOIN notion_revoked_scopes v ON v.scope_id=q.scope_id
+            WHERE q.scope_id=? ORDER BY q.queued_at,q.export_id LIMIT 101""",(scope,)).fetchall()
+        return dict(items=[dict(export_id=k,kind=kind,day=day,queued_at=at,state=state)
+                           for k,kind,day,at,state in rows[:100]],limited=len(rows)>100)
+
+    def dispatch_queued(self,export_id,packet):
+        """Resume only with the exact independently approved packet re-supplied."""
+        kind,day,ident,_text,content_hash=self.projected(packet)
+        authorized,key=self.scoped_key(kind,day,ident,content_hash)
+        parent,scope,_=authorized
+        if key!=export_id:raise SyncError("queue identity no longer matches approval")
+        row=self.c.execute("SELECT parent,scope_id,kind,day,selection_id,approved_hash FROM notion_queue WHERE export_id=?",(key,)).fetchone()
+        if not row or tuple(row)!=(parent,scope,kind,day,ident,content_hash):
+            raise SyncError("queue identity no longer matches approval")
+        # delivery() rechecks the same approval on every GET/PATCH, reconciles
+        # an uncertain append, and never assumes a provider idempotency key.
+        return self.delivery(packet,_expected=(authorized,key))
+
+    def delivery(self, packet, *, _expected=None):
+        kind,day,ident,text,content_hash=self.projected(packet)
+        authorized,key=self.scoped_key(kind,day,ident,content_hash)
+        if _expected is not None and _expected!=(authorized,key):
+            raise SyncError("queue approval changed before dispatch")
         def check():
             if self.authorize(kind,day,ident,content_hash)!=authorized:
                 raise SyncError("approval changed")
         parent,scope,_=authorized
-        key=hash_text("\0".join((parent,kind,day,ident,hash_text(text))))
         marker="LifeLog/export/v1:"+key+"\n"
         with self.c:
             row=self.c.execute("SELECT state,block_id,revoked,scope_id FROM notion_exports WHERE export_id=?",(key,)).fetchone()

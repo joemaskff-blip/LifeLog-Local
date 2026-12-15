@@ -110,6 +110,25 @@ class LocalReadTest(unittest.TestCase):
         self.grant()
         with patch.object(self.gate,'audit',side_effect=OSError()),self.assertRaises(mod.GateDenied):self.query()
 
+    def test_lock_and_review_changes_after_audit_suppress_stale_counts(self):
+        self.fixture();self.grant()
+        audit=self.gate.audit
+        def hide(*args):
+            audit(*args)
+            if args[0]=='allowed':
+                with api.database(self.store) as db:
+                    db.execute("UPDATE items SET flags='待审核' WHERE body='SYNTHETIC-SECRETS-DO-NOT-EXPORT'")
+                    db.commit()
+        with patch.object(self.gate,'audit',side_effect=hide),self.assertRaises(mod.GateDenied):
+            self.query()
+
+        self.grant()
+        def lock(*args):
+            audit(*args)
+            if args[0]=='allowed':(self.vault/'Unlocked').rename(self.vault/'Locked')
+        with patch.object(self.gate,'audit',side_effect=lock),self.assertRaises(mod.GateDenied):
+            self.query()
+
     def test_rate_lock_and_corrupt_archive(self):
         self.fixture();self.grant()
         self.query()

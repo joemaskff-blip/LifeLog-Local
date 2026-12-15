@@ -8,6 +8,23 @@ SIZE=2048
 SEMANTIC_FLOOR=0.44
 ENFORCE_PROJECT_ANCHOR=True
 TOPICAL_FLOOR=0.42
+EVIDENCE_POLICY=True
+def identity_terms(query):
+ # A similarity score is not proof of a specific identifier.
+ return [w for w in query.split() if re.search(r'编号|证件号|账号|验证码|单号',w)]
+def complete_excerpt(material,fragment):
+ # Use the full original around a unique excerpt, not a truncated window
+ # that could start after a negation or end before a condition.
+ start=material.find(fragment) if fragment else -1
+ if start<0 or material.find(fragment,start+1)>=0:return None
+ end=start+len(fragment)
+ bounds='。！？!?\n'
+ lo=max(material.rfind(v,0,start) for v in bounds)+1
+ stops=[material.find(x,end) for x in bounds]
+ hi=min((x+1 for x in stops if x>=0),default=len(material))
+ if material[end-1:end] in bounds:hi=end
+ value=material[lo:hi].strip()
+ return value if 4<=len(value)<=240 else None
 def project_anchors(query):
  return [w for w in query.split() if re.fullmatch(r'[\w-]{2,20}项目',w)]
 def topical_query(query):
@@ -15,6 +32,7 @@ def topical_query(query):
  return ' '.join(w for w in query.split() if w not in anchors) if anchors else ''
 def semantic_allowed(query,material,score,topical,topical_required):
  if score<SEMANTIC_FLOOR or ' + ' in query:return False
+ if EVIDENCE_POLICY and any(term not in material for term in identity_terms(query)):return False
  if ENFORCE_PROJECT_ANCHOR and not all(name in material for name in project_anchors(query)):return False
  return not topical_required or topical>=TOPICAL_FLOOR
 SOURCES={'网页':('web','article','share'),'截图':('image',),'语音':('voice',),'随记':('note',)}
@@ -49,7 +67,10 @@ def embed(texts):
  vocab={w:i for i,w in enumerate((MODEL/'vocab.txt').read_text().split('\n'))}
  encoded=[tokens(t,vocab) for t in texts]
  payload=''.join(str(len(t))+' '+' '.join(map(str,t))+'\n' for t in encoded)
- r=subprocess.run(['/usr/bin/nice','-n','12',str(MODEL/'Embed'),str(MODEL/'model.onnx')],input=payload.encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=20,check=True)
+ # ORT can initialize native telemetry before its Python API can opt out.
+ # The production helper must inherit the explicit disable flag from launch.
+ child_env=dict(os.environ,ORT_DISABLE_TELEMETRY='1')
+ r=subprocess.run(['/usr/bin/nice','-n','12',str(MODEL/'Embed'),str(MODEL/'model.onnx')],input=payload.encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=20,check=True,env=child_env)
  if len(r.stdout)!=SIZE*len(texts):raise ValueError('向量长度异常')
  return [r.stdout[i:i+SIZE] for i in range(0,len(r.stdout),SIZE)]
 def vector(buf):return array.array('f',buf)
@@ -333,6 +354,10 @@ def run(con,home,api,args,request):
         elif e['kind']=='web' and excerpt==e['app']:excerpt='仅记录域名'
         entry=row(e,excerpt,'用户纠正' if e.get('edited') else best[2])
         entry['similarity']=best[3];entry['match_reason']=best[2]
+        if EVIDENCE_POLICY:
+            original=e.get('edited') or content(e)
+            entry['safe_quote']=complete_excerpt(original,excerpt)
+            entry['quote_basis']='用户纠正' if e.get('edited') else '原始记录或已识别原文'
         entry['identity']=(e['kind'],normalize(e.get('edited') or content(e)) or e['id'])
         hits.append((best[0],entry))
  hits.sort(key=lambda pair:-pair[0])

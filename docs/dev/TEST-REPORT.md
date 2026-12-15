@@ -23,3 +23,8 @@ See archive logs and held-out metrics for details and replay commands. Do not sa
 ## CP16 portability and security regression
 
 Cloud Linux reproduction: run `Tools/check_local_acceptance.sh test200_local_read test192_tunnel` with a disposable symlink as `TMPDIR`. Baseline: 7 errors in 13 cases, all at the strict path gate. After: 15 pass and one Darwin-only case skips among 16 cases. This reproduces alias path semantics, not macOS kernel behavior. The Darwin-only regression runs with the actual system `/tmp` alias in macOS CI. Additional tests deny caller-controlled root and mounted-store aliases, directory replacement, expired/revoked credentials and out-of-scope queries. No live data or external accounts used. Verify Actions on the exact candidate head before reporting a native pass or packaged artifact.
+
+[独立中文模型报告](CP17-VALIDATION.md)
+
+## Integrated CP20 Linux acceptance
+Run the exact candidate using `Tools/check_local_acceptance.sh` and `Tests` (root compatibility). Worker expected 172 tests, two environment skips (optional native model test and macOS system alias), compatibility 116 tests with two Apple-only skips; exact executed logs are bundled. Additional isolated checks: 1,000 inbox files / 500 sessions / no duplicates, mixed-day restore with 53 receipts, and Node preview on 18 fixtures, all passed. Separate targeted MT5 protocol/time/replay regressions: 28/28. Synthetic media soak: 2,048 one-pixel items, 128 warm cycles, 2.69 ms p50 / 3.11 ms p95, ~49.3 MiB process peak RSS, 27.6 MiB steady sampled RSS; no duplicate records, extra recognition calls or database growth in the stable cycles. The mock recognition worker is not a production Mac OCR, power, or long-term measurement.
