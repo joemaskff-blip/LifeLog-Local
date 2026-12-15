@@ -6,7 +6,7 @@
 
 - 源码签收：核对 GitHub 候选分支 HEAD；从同一提交的 Actions 检查 Linux、macOS 15 兼容版、macOS 26 Apple Silicon 当前版。旧运行不得替代新运行。
 - 候选归档：核对 `BUILD-INFO.txt` 的 commit、version、build；用 `shasum -a 256 -c SHA256SUMS` 校验归档和复核矩阵；在 `Dashboard` 单独验证原生三张截图校验表。应用是临时签名，不是 notarized；使用 `codesign --verify --deep --strict LifeLog.app` 独立核对，不关闭系统安全限制。
-- macOS 15 历史故障：`855fbd1` [运行](https://github.com/joemaskff-blip/LifeLog-Local/actions/runs/49504855861) 在合成镜像的 `hdiutil isencrypted -plist` 证明上失败关闭。现有日志缺少创建/重开阶段、退出状态及 plist 判别信息，历史底层原因不能确定。同一 runner 镜像、相同旧版源码在 `cda0ad8` 和 [`e445558`](https://github.com/joemaskff-blip/LifeLog-Local/actions/runs/49506145439) 的独立运行通过完整加密烟测。实验室复测不能证明历史失败的根因，也不能作为放宽加密或跳过测试的依据。新版兼容线和当前线都仅记录固定阶段与错误类别，不记录私有路径、口令、原始 plist 或 stderr；只有 bool true 才允许打开，不自动重试。
+- macOS 15 历史故障：`855fbd1` [运行](https://github.com/joemaskff-blip/LifeLog-Local/actions/runs/49504855861) 在合成镜像的 `hdiutil isencrypted -plist` 证明上失败关闭。现有日志缺少创建/重开阶段、退出状态及 plist 判别信息，历史底层原因不能确定。同一 runner 镜像、相同旧版源码在 `cda0ad8` 和 [`e445558`](https://github.com/joemaskff-blip/LifeLog-Local/actions/runs/49506145439) 的独立运行通过完整加密烟测。实验室复测不能证明历史失败的根因，也不能作为放宽加密或跳过测试的依据。新版兼容线和当前线都仅记录固定阶段与错误类别，不记录私有路径、口令、原始 plist 或 stderr；只有 bool true 才允许打开。重开时，仅系统命令退出非零且镜像目录身份不变才做有限重新核验；命令无法运行、超时、状态无效或明确未加密都拒绝，不能借重试跳过证明。
 - `CAPABILITY-MATRIX.json` 关联源码、测试、实现边界和真机项；归档生成的 `CAPABILITY-EVIDENCE.json` 为每行绑定 exact SHA 与运行 URL。本地校验只验证证据路径，实际 CI 结论以链接中该 SHA 的三项作业为准。
 
 ## 一次性真机验收清单
@@ -43,3 +43,5 @@
 隐私实现：打开的页面订阅本应用的更正、隐藏、锁库事件；前台内容另用每秒一次只读 SQLite 元数据核对已提交变更（不扫描事件）。历史报告还核对其依赖日期；过期回调未提交到界面。导出先去除内部版本戳，再用 SQLite 写入预约保护最后一次检查与原子发布；若其他进程正写入或来源版本变化，即不发布。已由用户自行完成的历史副本无法撤回；实际 macOS 窗口、外接应用和系统剪贴板边界见真机步骤。
 
 独立 Linux 合成回归：当前 worker 249 项（246 通过、3 条件跳过），旧兼容线 118 项（116 通过、2 Darwin 条件跳过）。涵盖六个隐私专项（包含并发提交及单独连接读、缺失护栏等）、报告预算和退出重启；原生烟测另测隐藏/补录后的导出拒绝，结论只认对应候选的 macOS 26 Actions。另以 1,826 天合成记录跨连接实测 64 次调度：发布 64 份、0 失败、552 尚积压；保留旧任务配额，所有 16 次保留名额均用于 2020-01-01 至 2020-01-14 的到期任务。Linux 最大 tick 约 97 ms、进程峰值约 21 MiB；不是 Mac 实际后台占用。
+
+附记：56edb7b 的 [原生检查](https://github.com/joemaskff-blip/LifeLog-Local/actions/runs/49510088724) 暴露两个阻塞：macOS 15 在重开合成镜像前读取系统加密状态时命令非零退出；macOS 26 已编译但前台新鲜证据被拒绝。SQLite 原生 NOFOLLOW 在父路径为别名时也拒绝（Linux 合成文件复测直接路径 0、父目录别名 14、数据库叶符号链接 14）。应用只规范化已核验资料目录，保留数据库文件禁止链接及文件身份校验；候选原生烟测还验证父目录别名正常，而数据库叶链接被拒绝。GitHub runner 若再次失败，保留实测阻塞，不放宽校验。

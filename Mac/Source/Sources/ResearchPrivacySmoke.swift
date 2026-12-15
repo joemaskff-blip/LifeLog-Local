@@ -9,7 +9,22 @@ extension Worker {
         let request=try JSONSerialization.data(withJSONObject:["mode":"source","ref":id])
         let first=try call("statistics",input:request)
         let stamp=try ResearchPrivacy.stamp(first), content=try ResearchPrivacy.content(first)
-        guard ResearchPrivacy.matches(stamp) else{throw Failure(message:"新鲜依据无法核对")}
+        guard try ResearchPrivacy.verify(stamp) else{throw Failure(message:"新鲜依据无法核对")}
+        // Match macOS /var alias behavior and keep refusal for a symlink DB leaf.
+        guard let originalStore=testBase else{throw Failure(message:"缺少隔离资料库")}
+        let alias=resultDirectory.appendingPathComponent("privacy-fixture-parent-alias")
+        let fm=FileManager.default
+        try fm.createSymbolicLink(at:alias,withDestinationURL:originalStore.deletingLastPathComponent())
+        testBase=alias.appendingPathComponent(originalStore.lastPathComponent)
+        defer{testBase=originalStore}
+        guard try ResearchPrivacy.verify(stamp) else{throw Failure(message:"父目录系统别名误拒绝")}
+        let rejectedStore=resultDirectory.appendingPathComponent("PrivacyRejectedLeaf")
+        try fm.createDirectory(at:rejectedStore,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+        try fm.createSymbolicLink(at:rejectedStore.appendingPathComponent("LifeLog.sqlite3"),
+                                  withDestinationURL:originalStore.appendingPathComponent("LifeLog.sqlite3"))
+        testBase=rejectedStore
+        guard !ResearchPrivacy.matches(stamp) else{throw Failure(message:"拒绝数据库文件本身的符号链接")}
+        testBase=originalStore
         let allowed=resultDirectory.appendingPathComponent("privacy-smoke-current.txt")
         try ResearchPrivacy.whilePublishing(stamp,content:content){try "合成验证".write(to:allowed,atomically:true,encoding:.utf8)}
         guard FileManager.default.fileExists(atPath:allowed.path) else{throw Failure(message:"现有证据未能发布")}

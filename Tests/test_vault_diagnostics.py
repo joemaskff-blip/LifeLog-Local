@@ -20,7 +20,7 @@ class VaultDiagnostics(unittest.TestCase):
         secret="synthetic fixture private path and stderr"
         path=Path("/tmp")/secret
         cases=[
-            (OSError(secret),"无法启动系统加密检查"),
+            (OSError(secret),"无法完成系统加密检查"),
             (subprocess.CompletedProcess([],8,plistlib.dumps({"encrypted":True}),secret.encode()),
              "系统加密检查未成功"),
             (subprocess.CompletedProcess([],0,b'<?xml version="1.0"?><plist><dict>',secret.encode()),
@@ -45,6 +45,34 @@ class VaultDiagnostics(unittest.TestCase):
                     [],0,plistlib.dumps({"encrypted":True}))) as process:
                 gate.require_encrypted(path)
                 process.assert_called_once()
+
+    def test_reopen_retries_only_command_failure_for_same_bundle(self):
+        nonzero=subprocess.CompletedProcess([],10,b'')
+        secure=subprocess.CompletedProcess([],0,plistlib.dumps({"encrypted":True}))
+        plain=subprocess.CompletedProcess([],0,plistlib.dumps({"encrypted":False}))
+        for gate in GATES:
+            with self.subTest(gate=gate.__name__), tempfile.TemporaryDirectory() as d:
+                root=Path(d)
+                image=root/gate.IMAGE
+                image.mkdir()
+                with patch.object(gate.time,'sleep'),patch.object(gate.subprocess,'run',side_effect=[nonzero,secure]) as run:
+                    gate.require_encrypted(image,recheck=True)
+                    self.assertEqual(run.call_count,2)
+                with patch.object(gate.time,'sleep'),patch.object(gate.subprocess,'run',side_effect=[plain,secure]) as run:
+                    with self.assertRaisesRegex(ValueError,"镜像未加密"):
+                        gate.require_encrypted(image,recheck=True)
+                    run.assert_called_once()
+                with patch.object(gate.time,'sleep'),patch.object(gate.subprocess,'run',return_value=nonzero) as run:
+                    with self.assertRaisesRegex(ValueError,"系统加密检查未成功"):
+                        gate.require_encrypted(image,recheck=True)
+                    self.assertEqual(run.call_count,3)
+                def replaced(_):
+                    image.rename(root/'original')
+                    image.mkdir()
+                with patch.object(gate.time,'sleep',side_effect=replaced),patch.object(gate.subprocess,'run',side_effect=[nonzero,secure]) as run:
+                    with self.assertRaisesRegex(ValueError,"镜像已变化"):
+                        gate.require_encrypted(image,recheck=True)
+                    run.assert_called_once()
 
     def test_create_and_reopen_failure_identify_phase_without_mounting(self):
         for gate in GATES:

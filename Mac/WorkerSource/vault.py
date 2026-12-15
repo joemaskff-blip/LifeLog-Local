@@ -4,8 +4,10 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
+from stat import S_ISDIR
 from xml.parsers.expat import ExpatError
 
 IMAGE="LifeLog.sparsebundle"
@@ -60,17 +62,32 @@ def lock(root,disk):
         raise ValueError("加密卷仍在使用。请先关闭原件、预览和占用资料库的窗口，再重试退出。") from exc
     if mounted_here(root):raise ValueError("加密卷尚未推出")
 
-def require_encrypted(image,*,creating=False):
+def require_encrypted(image,*,creating=False,recheck=False):
     # Do not print paths, raw plist, stderr or credentials. A diagnostic
     # category is not a permission: only a verified boolean true is accepted.
     phase="创建后" if creating else "重新打开前"
     def denied(reason):
         return ValueError(f"无法确认镜像已加密，已停止打开（{phase}：{reason}）")
-    try:
-        result=subprocess.run(["/usr/bin/hdiutil","isencrypted","-plist",str(image)],
-            stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
-    except OSError:
-        raise denied("无法启动系统加密检查") from None
+    # After a graceful detach DiskImages may not be ready to probe yet.
+    # Recheck only a command failure on the identical existing sparsebundle.
+    # Never retry a valid negative/malformed result, and never mount without true.
+    delays=(0,.35,.9) if recheck and not creating else (0,)
+    def identity():
+        try:st=image.lstat()
+        except OSError:raise denied("系统加密检查期间镜像已变化") from None
+        if not S_ISDIR(st.st_mode):raise denied("系统加密检查期间镜像已变化")
+        return st.st_dev,st.st_ino
+    expected=identity() if len(delays)>1 else None
+    for delay in delays:
+        if delay:time.sleep(delay)
+        if expected is not None and expected!=identity():raise denied("系统加密检查期间镜像已变化")
+        try:
+            result=subprocess.run(["/usr/bin/hdiutil","isencrypted","-plist",str(image)],timeout=8,
+                stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+        except (OSError,subprocess.TimeoutExpired):
+            raise denied("无法完成系统加密检查") from None
+        if not result.returncode:break
+    if expected is not None and expected!=identity():raise denied("系统加密检查期间镜像已变化")
     if result.returncode:
         raise denied("系统加密检查未成功") from None
     try:info=plistlib.loads(result.stdout)
@@ -101,7 +118,7 @@ def unlock(root,create,secret,disk):
         disk(["create","-type","SPARSEBUNDLE","-size","32g","-fs","APFS",
               "-volname","LifeLog Private","-encryption","AES-256","-stdinpass",str(image)],secret)
     if not image.is_dir():raise ValueError("没有找到加密资料库，请恢复原有镜像")
-    require_encrypted(image,creating=create)
+    require_encrypted(image,creating=create,recheck=not create)
     mount.mkdir(mode=0o500,exist_ok=True)
     if any(mount.iterdir()):raise ValueError("挂载目录非空，已停止操作")
     mount.chmod(0o500)

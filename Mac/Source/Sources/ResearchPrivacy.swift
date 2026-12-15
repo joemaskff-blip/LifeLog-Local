@@ -20,7 +20,10 @@ enum ResearchPrivacy {
         return value
     }
     static func matches(_ expected:String) -> Bool {
-        (try? withDB(write:false){ try stamp($0)==expected }) == true
+        (try? verify(expected)) == true
+    }
+    static func verify(_ expected:String)throws -> Bool {
+        try withDB(write:false){try stamp($0)==expected}
     }
     static func content(_ data:Data)throws -> Int64 {
         guard let value=try JSONDecoder().decode(Receipt.self,from:data)._content else {
@@ -41,15 +44,30 @@ enum ResearchPrivacy {
     }
     private static func withDB<T>(write:Bool,_ run:(OpaquePointer)throws->T)throws->T {
         try Worker.checkStore()
-        let path=Worker.base.appendingPathComponent("LifeLog.sqlite3").path
-        var status=stat(), db:OpaquePointer?
-        guard lstat(path,&status)==0,(status.st_mode&S_IFMT)==S_IFREG else {
-            throw Failure(message:"资料库尚未就绪")
+        let base=Worker.base.path
+        let leaf="/LifeLog.sqlite3"
+        // macOS temporary/system paths can have an ancestor alias (/var).
+        // Resolve only the already-validated store directory; never the DB leaf.
+        var dir=stat(), direct=stat(), before=stat(), after=stat(), db:OpaquePointer?
+        guard lstat(base,&dir)==0,(dir.st_mode&S_IFMT)==S_IFDIR,
+              let resolved=Darwin.realpath(base,nil) else {
+            throw Failure(message:"无法核对资料库目录")
+        }
+        defer{Darwin.free(resolved)}
+        let physical=String(cString:resolved), path=physical+leaf
+        guard lstat(physical,&direct)==0,dir.st_dev==direct.st_dev,dir.st_ino==direct.st_ino,
+              lstat(path,&before)==0,(before.st_mode&S_IFMT)==S_IFREG,before.st_dev==dir.st_dev else {
+            throw Failure(message:"资料库不是受核验的普通文件")
         }
         let mode=(write ? SQLITE_OPEN_READWRITE:SQLITE_OPEN_READONLY)|SQLITE_OPEN_NOFOLLOW
         let result=sqlite3_open_v2(path,&db,mode,nil)
         defer{sqlite3_close(db)}
-        guard result == SQLITE_OK,let db else{throw Failure(message:"无法检查资料库可见性")}
+        guard result == SQLITE_OK,let db else{throw Failure(message:"无法检查资料库可见性（SQLite \(result)）")}
+        guard lstat(base+leaf,&after)==0,(after.st_mode&S_IFMT)==S_IFREG,
+              before.st_dev==after.st_dev,before.st_ino==after.st_ino else {
+            throw Failure(message:"资料库文件已变化")
+        }
+        try Worker.checkStore()
         sqlite3_busy_timeout(db,0)
         guard sqlite3_exec(db,"PRAGMA trusted_schema=OFF",nil,nil,nil) == SQLITE_OK else {
             throw Failure(message:"资料库可见性校验失败")
