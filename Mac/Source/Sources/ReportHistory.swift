@@ -123,7 +123,7 @@ private struct LLReportProof:Decodable {
             } catch {
                 DispatchQueue.main.async {
                     guard ticket==token else{return}
-                    busy=false;error="没有读到已核验的报告或证据。"
+                    busy=false;self.error="没有读到已核验的报告或证据。"
                 }
             }
         }
