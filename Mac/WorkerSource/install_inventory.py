@@ -27,6 +27,9 @@ recognition.py research.py research_observations.py research_visibility.py
 retention_evidence.py statistics.py trade_intake.py trade_lifecycle.py trade_observed.py
 trade_replay.py understanding_model.py understanding_queue.py understandings.py vault.py
 install_inventory.py""".split())
+# CP40-R1 modules are part of the verified running candidate only. Do not
+# increase the set of legacy bundles eligible for an automatic move.
+CURRENT_RESOURCES = frozenset({"grounded_relations.py", "meaning.py", "statistics_daily.py"})
 
 
 class Refused(Exception):
@@ -105,6 +108,7 @@ def seal(path, verified_current=False):
                     raise Refused("候选版运行时位置或结构异常。")
                 digest.update(repr(tuple(identity(os.fstat(x)) for x in (runtime,binfd))).encode())
             runtime_dir = {"Python"}
+    resource_files = RESOURCES | CURRENT_RESOURCES if verified_current else RESOURCES
     with directory(path) as root:
         device = os.fstat(root).st_dev
         for sub, directories, files, required in (
@@ -112,7 +116,7 @@ def seal(path, verified_current=False):
             ("Contents", {"Resources", "MacOS", "_CodeSignature"}, {"Info.plist"}, {"Info.plist"}),
             ("Contents/MacOS", set(), {"LifeLog"}, {"LifeLog"}),
             ("Contents/_CodeSignature", set(), {"CodeResources"}, {"CodeResources"}),
-            ("Contents/Resources", runtime_dir, RESOURCES, {"lifelog.py"}),
+            ("Contents/Resources", runtime_dir, resource_files, {"lifelog.py"}),
         ):
             with directory(path / sub) as fd:
                 here = os.fstat(fd)

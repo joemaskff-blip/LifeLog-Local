@@ -1,6 +1,7 @@
 """R2: exercise the real fd operations in disposable directories only."""
 import os
 import plistlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -110,6 +111,31 @@ class InstallLifecycle(unittest.TestCase):
         self.assertTrue((outside / "LifeLog.app/Contents/Resources/private.sqlite").exists())
         self.apps.rename(self.base / "Other")
         self.apps.symlink_to(self.base / "Other")
+        self.assertIsNone(self.ticket())
+
+    def test_current_resources_match_build_without_widening_old_move(self):
+        mac = Path(__file__).resolve().parent
+        # Mirrors Mac/Start.command. Stage every actual tracked production
+        # resource, not just the smallest synthetic bundle used by other tests.
+        built = (*sorted((mac / "WorkerSource").glob("*.py")),
+                  *sorted((mac / "WorkerSource").glob("*.applescript")),
+                  (mac / "WorkerSource/timeline.html"),
+                  *sorted((mac / "Assets").glob("*")),
+                  mac.parent / "Tools/local_vault_read.py",
+                  mac.parent / "Tools/local_typed_views.py")
+        resources = self.keep / "Contents/Resources"
+        for f in built:
+            shutil.copyfile(f, resources / f.name)
+        (resources / "BuildProvenance.txt").write_text("a" * 40)
+        self.assertTrue(inv.canonical(self.keep, verified_current=True)[1])
+        added = resources / "arbitrary_payload.py"
+        added.write_text("# not part of the manifest")
+        with self.assertRaises(inv.Refused):
+            inv.canonical(self.keep, verified_current=True)
+        added.unlink()
+        # New code in the currently running bundle does not authorize moving
+        # an old bundle that happens to contain a file with that same name.
+        (self.old / "Contents/Resources/meaning.py").write_text("# foreign data")
         self.assertIsNone(self.ticket())
 
     def test_current_bundled_runtime_never_extends_old_move_allowlist(self):

@@ -29,3 +29,7 @@
 同一两份合成长资料的14个事先标注证据、另加一个无答案。Linux 固定 Qwen 1.7B 旧 v3 4/14、5次约98.6s；分段不回看 2/14、7次约118.1s；完整性补查 7/14、13次约159.6s，逐字引用19/19，无答案仍0/1。小样本、固定预算，分段本身反而下降，补查改善但仍只有50%，绝非达85%。保留三组真实原始输出的模型验收文件由独立测试提供；这不是封存32份的结果，不能以此替代完整验收。新版按 Mac CI 任务分别保存真实兼容和便携日志，若 runner 取消或没有文件不记为通过。
 
 同一已验证1.28GB权重的暖缓存逻辑 SHA 计量，在两页内复用身份验证约3.26s→1.64s，少一次 1.28GB 逻辑读取；操作系统的三次物理读取增量均为0，不能称为减少磁盘物理读取或模型加载。
+
+### Native packaging regression
+
+Build 40002 compiled and passed Swift smoke checks on macOS 26.7.3, but run 49574817518 rejected the bundle before packaging: the strict resource inventory had not registered the three new Worker modules. The fix recognizes exactly those names for the verified running/current bundle, not for older bundles eligible for a move. The synthetic packaging test stages the actual production resources, reproduces the original rejection, and verifies that extra resources and old bundles with these new names are still denied. Native signature, mounting and artifact status must be read from the follow-up run for the exact fixed commit.
