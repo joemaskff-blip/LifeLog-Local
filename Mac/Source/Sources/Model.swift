@@ -13,7 +13,16 @@ struct Entry: Decodable, Identifiable {
         return body
     }
 }
-struct Stat: Decodable { let device, app: String; let elapsed: Int }
+struct Stat: Decodable {
+    let device, app: String
+    let elapsed: Int
+    let observed_through_ms: Int64?
+}
+struct ActivitySidebarScope: Decodable {
+    let timezone,status:String
+    let observed_ms,observed_through_ms,snapshot_at_ms:Int64?
+}
+
 struct Problem: Decodable { let path, detail: String }
 struct Issue: Decodable { let device, app, why: String; let at: Int }
 struct Audit: Decodable {
@@ -40,6 +49,7 @@ struct Report: Decodable {
     let usedBytes, reviewCount, heldBatches: Int
     let reviews: [Review]
     let day: String, rows: [Entry], more: Bool, coverage: Int, stats: [Stat], counts: [String:Int]
+    let statScope: ActivitySidebarScope?
     let audit: Audit
     let ocrPaused: Bool
     let conflicts: Int
@@ -305,6 +315,7 @@ final class Journal: NSObject, ObservableObject {
         case NSWorkspace.sessionDidBecomeActiveNotification: blockers.remove("session")
         default: break
         }
+        if !blockers.isEmpty { Task { @MainActor in BackgroundUnderstanding.shared.suspend() } }
         reconcile()
     }
     func reconcile() {
@@ -329,13 +340,14 @@ final class Journal: NSObject, ObservableObject {
     }
     func pause() {
         paused.toggle()
+        if paused {Task { @MainActor in BackgroundUnderstanding.shared.suspend() }}
         UserDefaults.standard.set(paused,forKey:"paused")
         reconcile()
         if !busy {refresh(scan:!paused && !inbox.isEmpty)}
     }
     func tick() {
         Task { @MainActor in Archive.shared.step(self); await VoiceSync.shared.scan() }
-        Task { @MainActor in TradingReviewStore.shared.step(paused:self.paused);LocalReportSchedule.shared.step(self) }
+        Task { @MainActor in TradingReviewStore.shared.step(paused:self.paused);LocalReportSchedule.shared.step(self);BackgroundUnderstanding.shared.step(self) }
         reconcile()
         if busy {return}
         let today = dayKey(Date())

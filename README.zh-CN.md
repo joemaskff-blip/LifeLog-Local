@@ -1,4 +1,4 @@
-# LifeLog Local 0.35.0 · 候选版
+# LifeLog Local 0.40.0 · 候选版
 
 [English](README.md) · [候选版安装与验收](docs/dev/CP35-R2-INSTALL-ACCEPTANCE.md) · [Agent 交接](docs/AGENT-HANDOFF.md)
 

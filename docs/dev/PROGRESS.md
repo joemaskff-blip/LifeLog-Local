@@ -38,3 +38,9 @@ Limited follow-up on intelligence branch. See [fix, evidence and remaining matri
 - 0.35.0 (35004): standard Applications replacement, no versioned user install folders, role-separated source builds, bundled worker runtime, and strict legacy bundle review.
 - Real macOS DMG and fallback ZIP are built from the same signed candidate. Run and artifact receipts are the source of truth for results; user-session activation, Dock and Gatekeeper remain separate device checks.
 - Candidate only: no auto-update, no formal Release, no automatic deletion and no model or user data in the installer. See [install acceptance](CP35-R2-INSTALL-ACCEPTANCE.md).
+
+## CP36–CP40 · 0.40.0 候选
+
+- CP39 用同一可见区间集清点侧栏、仪表盘和问答，合成两设备复现 2h48 与 3h35 的口径区别。
+- CP37/38 接入空闲时后台理解及多来源可回查问答；锁库、撤销、短页和模型缺失必须保持明确状态。
+- CP40 用实际 CLI 测试 10 万及百万合成记录，保留有界查询及未知覆盖标记。真实模型报告和精确 CI 结果单独核对后交付，未声称真机通过。

@@ -1,7 +1,8 @@
 import SwiftUI
+import Foundation
 import Combine
 struct Evidence:Codable {
- struct Proof:Codable {let status:String;let total:Int}
+ struct Proof:Codable {let status:String;let total:Int?}
  let title,text,label:String
  let refs:[String]
  var proof:Proof?=nil
@@ -13,6 +14,8 @@ struct Turn:Codable {
  let turn_id:Int?
  let can_revalidate:Bool?
  let freshness_reason:String?
+ let answered_ms:Int64?
+ let answer_basis:String?
 }
 struct AtlasData:Decodable {
  let blocks:[Evidence],options:[String],key:String,count:Int,turns:[Turn],model:Bool,free:Int
@@ -20,13 +23,25 @@ struct AtlasData:Decodable {
  let _content:Int64?
  let chat_titles:[String:String]?
 }
+private final class AtlasRequestGate: @unchecked Sendable {
+ private let lock=NSLock()
+ private var stopped=false
+ func cancel(){lock.lock();defer{lock.unlock()};stopped=true}
+ func mayStart()->Bool{lock.lock();defer{lock.unlock()};return !stopped}
+}
 @MainActor final class AtlasStore:ObservableObject {
  @Published var data:AtlasData?
  @Published var busy=false; @Published var error=""
  @Published var text=""
+ @Published private(set) var activity=""
  private var revision=0
+ private var gate:AtlasRequestGate?
+ func stopWaiting(){
+    gate?.cancel();gate=nil;revision+=1;busy=false;activity=""
+    error="已停止等待；已开始的本机查询可能仍会保存到对话历史。"
+ }
  func invalidate(){
-    revision+=1;data=nil;busy=false;text="";error="来源可见性变了，请重新打开或查询。"
+    gate?.cancel();gate=nil;revision+=1;data=nil;busy=false;activity="";text="";error="来源可见性变了，请重新打开或查询。"
  }
  func load(_ reserve:Int,_ mode:String,_ key:String="",_ state:String="",_ q:String="",turn:Int?=nil){
     guard !busy else{return}
@@ -36,10 +51,16 @@ struct AtlasData:Decodable {
     revision+=1
     let ticket=revision,verify=["ask","chat","archive","new","revalidate"].contains(mode)
     busy=true;MemoryStore.active+=1;error=""
+    activity=(mode=="revalidate" ? "重新核对原查询…" : mode=="ask" ? "正在本机核对记录与统计…" : "正在读取本机记录…")
     var options=["atlas":"1","mode":mode,"key":key,"state":state,"q":q]
     if let turn{options["turn_id"]=String(turn)}
-    let payload=options
+    let payload=options, request=AtlasRequestGate()
+    gate=request
     MemoryStore.queue.async {
+      guard request.mayStart() else {
+        DispatchQueue.main.async {MemoryStore.active-=1}
+        return
+      }
       do {
         let result=try JSONDecoder().decode(AtlasData.self,from:Worker.call("memory",["--reserve-mib",String(reserve)],input:JSONEncoder().encode(payload)))
         DispatchQueue.main.async {
@@ -49,14 +70,14 @@ struct AtlasData:Decodable {
           if verify {
               guard let stamp=result._privacy,ResearchPrivacy.matches(stamp) else{self.invalidate();return}
           }
-          self.data=result;self.busy=false
+          self.data=result;self.busy=false;self.activity=""
           if mode=="ask" {self.text=""}
         }
       } catch {
         DispatchQueue.main.async {
             MemoryStore.active-=1
             guard self.revision==ticket else{return}
-            self.error=error.localizedDescription;self.busy=false
+            self.error=error.localizedDescription;self.busy=false;self.activity=""
         }
       }
     }
@@ -149,7 +170,7 @@ struct Knowledge:View {
      Picker("视图",selection:$mode){
        Text("主题关联").tag("topics");Text("记忆管理").tag("cards");Text("每日 · 周报 · 月报").tag("period");Text("信息路径").tag("paths")
      }.pickerStyle(.segmented).labelsHidden().onChange(of:mode){_,_ in limit=30;filter="";edit="";store.data=nil;refresh()}
-     if mode=="cards" {Text("隐藏和排除会同时停止后续检索与洞察。恢复后使用原始内容。已有对话保留当时的回答。").font(.caption).foregroundStyle(.secondary);Toggle("显示已隐藏和已排除的记忆",isOn:$managing).onChange(of:managing){_,_ in refresh()}}
+     if mode=="cards" {Text("隐藏和排除会同时停止后续检索与洞察。恢复后使用原始内容。若来源可见性变化，旧对话中的内容与证据会隐藏。").font(.caption).foregroundStyle(.secondary);Toggle("显示已隐藏和已排除的记忆",isOn:$managing).onChange(of:managing){_,_ in refresh()}}
      if mode=="paths" {
        DatePicker("信息路径（北京时间）",selection:$pathDate,displayedComponents:.date)
          .environment(\.timeZone,china)

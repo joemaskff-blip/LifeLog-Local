@@ -18,8 +18,9 @@ def write(db):
         db.rollback()
         raise
 
-def initialize(db):
+def initialize(db,visibility=None):
     with write(db):
+        had_jobs=visibility.exists(db,'recognition_jobs') if visibility else False
         db.execute("""CREATE TABLE IF NOT EXISTS recognition_control(
             id INTEGER PRIMARY KEY CHECK(id=1), paused INTEGER NOT NULL)""")
         db.execute("INSERT OR IGNORE INTO recognition_control VALUES(1,1)")
@@ -32,6 +33,7 @@ def initialize(db):
             ON recognition_jobs(engine,state,scheduled,item)""")
         db.execute("""CREATE INDEX IF NOT EXISTS recognition_expires
             ON recognition_jobs(state,expires)""")
+        if visibility:visibility.ensure(db,new=() if had_jobs else ('recognition_jobs',))
 
 def enqueue(db, item, engine, at):
     if engine not in KIND:

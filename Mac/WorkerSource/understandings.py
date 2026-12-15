@@ -57,10 +57,10 @@ def visible(c,stats,ref):
     return False if r and r[0] in ('隐藏','排除') else tuple(r) if r else (None,None)
 
 
-def extract(c,home,api,stats,ref):
+def extract(c,home,api,stats,ref,day=None):
     review=visible(c,stats,ref)
     if review is False:return None
-    rows=api.events(c,home,'1970-01-02',all_days=True,item_id=ref)
+    rows=api.events(c,home,day or '1970-01-02',all_days=day is None,item_id=ref)
     if not rows:return None
     e=rows[0];kind=e['kind']
     corrected=review[0]=='纠正' and bool(review[1])

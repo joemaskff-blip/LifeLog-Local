@@ -19,6 +19,7 @@ import stat
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import uuid
 
 # The isolated worker imports only the module beside this script, not a cwd/PYTHONPATH module.
@@ -749,15 +750,22 @@ def merge_ms(parts):
         total+=max(0,b-(max(a,last) if last is not None else a))
         last=max(last,b) if last is not None else b
     return total
-def sessions(con,day):
+def sessions(con,day,source_rows=None):
     a,b=bounds(day)
     active={}; windows=[]; issues=[]
     def bad(r,why):
         if a<=r['at']<b: issues.append(dict(at=r['at'],app=r['app'],device=r['device'],why=why))
     # Always cap this scan by the time index. The kind/digest replay index
     # can be cheaper across the whole vault but has no chronological prefix.
-    rows=con.execute("""SELECT id,at,device,app,kind,flags FROM items INDEXED BY events_time WHERE at>=? AND at<?
-        AND kind IN ('open','close','gap') ORDER BY at,CASE kind WHEN 'close' THEN 0 WHEN 'gap' THEN 1 ELSE 2 END,id""",(a-MAX_INTERVAL,b+MAX_INTERVAL))
+    if source_rows is None:
+        rows=con.execute("""SELECT id,at,device,app,kind,flags FROM items INDEXED BY events_time WHERE at>=? AND at<?
+            AND kind IN ('open','close','gap') ORDER BY at,CASE kind WHEN 'close' THEN 0 WHEN 'gap' THEN 1 ELSE 2 END,id""",(a-MAX_INTERVAL,b+MAX_INTERVAL))
+    else:
+        order={'close':0,'gap':1,'open':2}
+        # An internal caller already selected the complete expanded snapshot;
+        # use exactly SQL's tie ordering, not encounter order of equal clocks.
+        rows=sorted((r for r in source_rows if r['kind'] in order and a-MAX_INTERVAL<=r['at']<b+MAX_INTERVAL),
+                    key=lambda r:(r['at'],order[r['kind']],r['id']))
     # Two Shortcuts automations may finish a few milliseconds out of order.
     # Keep the outgoing app for a short grace period. Never invent a close.
     overlaps={}
@@ -924,12 +932,18 @@ def unsupported_notice(con):
 
 
 def report(con,home,day,q="",all_days=False,offset=0,conflicts=False):
+    if not con.in_transaction:
+        con.execute("BEGIN")
+        try:
+            return report(con,home,day,q,all_days,offset,conflicts)
+        finally:
+            con.rollback()
     a,b=bounds(day)
     rows=events(con,home,day,q,all_days,101,offset,True,conflicts)
     extra=sessions(con,day)
     counts={r[0]:r[1] for r in con.execute("SELECT kind,count(*) FROM items WHERE at>=? AND at<? GROUP BY kind",(a,b))}
-    totals=collections.Counter()
-    for win in extra['sessions']: totals[(win['device'],win['app'])]+=win['end']-win['start']
+    stat_api=SimpleNamespace(bounds=bounds,MAX_INTERVAL=MAX_INTERVAL,sessions=sessions,merge_ms=merge_ms)
+    stats,stat_scope=research_worker('statistics').sidebar_activity(con,stat_api,day,extra,now())
     fault_sql="""SELECT (SELECT source FROM items i WHERE i.digest=o.digest AND i.ext=o.ext LIMIT 1) path,
               status state,detail FROM objects o WHERE status IN ('missing','damaged','error','format')"""
     problems=[dict(r) for r in con.execute(fault_sql+" LIMIT 50")]
@@ -945,8 +959,8 @@ def report(con,home,day,q="",all_days=False,offset=0,conflicts=False):
     return dict(heldBatches=held_count(con),usedBytes=usage(con),reviews=reviews,trading=trading_day(con,day),
                 ocrPaused=recognition.is_paused(con) if queue_exists(con) else True,
                 reviewCount=con.execute("SELECT count(*) FROM files WHERE state='review'").fetchone()[0],
-                day=day,rows=rows[:100],more=len(rows)>100,coverage=extra['coverage'],
-                stats=[dict(device=d,app=app,elapsed=val) for (d,app),val in totals.most_common()],
+                day=day,rows=rows[:100],more=len(rows)>100,coverage=stat_scope['observed_ms'] or 0,
+                stats=stats,statScope=stat_scope,
                 counts=counts,issues=extra['issues'][:50],unpaired=len(extra['issues']),
                 audit=health,conflicts=conflicts,lastReceipt=string_at(latest) if latest is not None else None,
                 problems=problems,problemCount=health["faults"]+(omitted[0] if omitted else 0)+con.execute("SELECT count(*) FROM files WHERE state IN ('waiting','queued','invalid')").fetchone()[0],
@@ -1322,7 +1336,7 @@ def sealed(con,home,secret):
 
 def research_worker(name):
     # Fixed internal names only; a request never supplies an import or file path.
-    if name not in ('statistics','research','memory','comparison','period_reports','understandings','understanding_model'):raise ValueError("未知统计模块")
+    if name not in ('statistics','research','memory','comparison','period_reports','understandings','understanding_model','background_understanding','understanding_queue'):raise ValueError("未知统计模块")
     spec=importlib.util.spec_from_file_location('_ll_research_'+name,Path(__file__).with_name(name+'.py'))
     module=importlib.util.module_from_spec(spec)
     sys.modules[spec.name]=module
@@ -1350,7 +1364,7 @@ def research_request(home,args):
     if incomplete(home) or target.is_symlink() or not target.is_file():
         raise ValueError("资料库未就绪，无法读取活动统计")
     api=sys.modules[__name__]
-    write=mode in ('refresh','publish','report_tick','report_retry','knowledge_refresh','knowledge_alias','understand_model') if args.cmd=='statistics' else mode in ('commit','attest')
+    write=mode in ('refresh','publish','report_tick','report_retry','knowledge_refresh','knowledge_alias','understand_model','understand_auto_tick','understand_auto_retry') if args.cmd=='statistics' else mode in ('commit','attest')
     if write and not args.vault_id:
         raise ValueError("保存研究或派生缓存需要已解锁的加密资料库")
     manager=database(home) if write else contextlib.closing(sqlite3.connect(target.as_uri()+"?mode=ro",uri=True,timeout=2))
@@ -1384,6 +1398,8 @@ def research_request(home,args):
 
 def statistics_value(con,module,home,api,args,payload):
     mode=payload['mode']
+    if mode in ('understand_auto_tick','understand_auto_retry'):
+        return research_worker('background_understanding').run(con,home,api,module,args,payload)
     if mode in ('understand_model','understand_model_read'):
         return research_worker('understanding_model').run(con,home,api,module,args,payload)
     if mode in ('understand_source','knowledge_refresh','knowledge_timeline','knowledge_alias','knowledge_episode'):
@@ -1587,7 +1603,7 @@ def run(args):
             if args.cmd=="seal":return sealed(con,home,secret_input())
             return backup(con,home)
         if args.cmd in ("ocr-control","ocr-run"):
-            recognition.initialize(con)
+            recognition.initialize(con,visibility_module())
             if args.cmd=="ocr-control":
                 recognition.pause(con,args.ocr_control=="pause")
                 return recognition.status(con)

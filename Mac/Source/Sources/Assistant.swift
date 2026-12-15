@@ -95,7 +95,13 @@ struct AssistantPage:View {
            let turns=store.data?.turns ?? []
            if turns.isEmpty {empty.frame(maxWidth:.infinity)}
            ForEach(turns.indices,id:\.self){i in ConversationTurnCard(t:turns[i],open:open,proof:showProof,revalidate:recheck)}
-           if store.busy {HStack {ProgressView().controlSize(.small);Text("正在本机查找与核对…").foregroundStyle(.secondary)}}
+           if store.busy {
+              HStack {
+                ProgressView().controlSize(.small)
+                Text(store.activity).foregroundStyle(.secondary)
+                Button("停止等待"){store.stopWaiting()}.buttonStyle(.link)
+              }.font(.callout)
+           }
            Color.clear.frame(height:1).id("end")
          }.padding(.horizontal,4)
        }.onChange(of:store.data?.turns.count){_,_ in proxy.scrollTo("end",anchor:.bottom)}
@@ -136,45 +142,72 @@ struct ConversationTurnCard:View {
  var proof:(Int,Int)->Void={_,_ in}
  var revalidate:(Turn)->Void={_ in}
  var body:some View {
-   VStack(alignment:.leading,spacing:15){
+   VStack(alignment:.leading,spacing:13){
      HStack {Spacer(minLength:50);Text(verbatim:t.question).textSelection(.enabled).padding(.horizontal,17).padding(.vertical,11).background(.teal.opacity(0.13),in:RoundedRectangle(cornerRadius:20))}
      Label("LifeLog",systemImage:"sparkles").font(.headline).foregroundStyle(.teal)
      Text(verbatim:t.answer).font(.system(size:15)).lineSpacing(5).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+     if let elapsed=t.answered_ms,t.status != "stale" {
+       let when=Date(timeIntervalSince1970:Double(elapsed)/1000)
+       HStack {
+         if let title=basisTitle {Text(title); Text("·")}
+         Text(verbatim:"回答截至 "+String(ISO8601DateFormatter.beijingTime().string(from:when).prefix(16))
+           .replacingOccurrences(of:"T",with:" ")+"（北京时间）")
+       }.font(.caption2).foregroundStyle(.secondary)
+     }
      if t.status=="needs_refresh" {
-       Label("原回答按当时的资料保存，当前范围或版本已有变化。",systemImage:"clock.arrow.circlepath")
-         .font(.caption).foregroundStyle(.orange)
+       Label("这是一份历史快照，已有新的相关资料或统计版本。",systemImage:"clock.arrow.circlepath")
+         .font(.caption).foregroundStyle(.secondary)
      }
      if t.can_revalidate==true {
        Button("按原问题重新核验"){revalidate(t)}.buttonStyle(.link)
      }
-     ForEach(t.sources.indices,id:\.self){i in
-       let source=t.sources[i]
-       VStack(alignment:.leading,spacing:7){
-         Button{if let id=source.refs.first {open(id)}}label:{
-           HStack {
-             Text("[\(i+1)]").foregroundStyle(.teal).bold()
-             Text(verbatim:source.title).lineLimit(1)
-             Spacer();Image(systemName:"arrow.up.right")
-           }.contentShape(Rectangle())
-         }.buttonStyle(.plain)
-         Text(verbatim:source.label+" · "+source.text).lineLimit(2).foregroundStyle(.secondary)
-         if let turn=t.turn_id,let metadata=source.proof {
-           Button(metadata.status=="complete" ? "分页查看全部 \(metadata.total) 条统计依据" : "查看有限的统计依据") {
-             proof(turn,i)
-           }.buttonStyle(.link)
-           if metadata.status != "complete" {
-             Text("已达证据预算，当前结果不代表完整依据。").font(.caption).foregroundStyle(.secondary)
+     if !t.sources.isEmpty {
+       DisclosureGroup("原始依据 · \(t.sources.count) 项") {
+         VStack(alignment:.leading,spacing:10) {
+           ForEach(t.sources.indices,id:\.self){i in
+             let source=t.sources[i]
+             VStack(alignment:.leading,spacing:7){
+               if let id=source.refs.first {
+                 Button{open(id)}label:{
+                   HStack {
+                     Text("[\(i+1)]").foregroundStyle(.teal).bold()
+                     Text(verbatim:source.title).lineLimit(1)
+                     Spacer();Image(systemName:"arrow.up.right")
+                   }.contentShape(Rectangle())
+                 }.buttonStyle(.plain)
+               } else {
+                 Text(verbatim:source.title).fontWeight(.medium)
+               }
+               Text(verbatim:source.label+" · "+source.text).lineLimit(2).foregroundStyle(.secondary)
+               if let turn=t.turn_id,let metadata=source.proof {
+                 if metadata.status=="complete",let total=metadata.total {
+                   Button("分页查看全部 \(total) 条统计依据"){proof(turn,i)}.buttonStyle(.link)
+                 } else {
+                   Text("依据超出预算；这里只列可回查的样本。").font(.caption).foregroundStyle(.secondary)
+                 }
+               }
+               if source.refs.count>1 {
+                 DisclosureGroup("更多原始依据"){
+                   ForEach(Array(source.refs.prefix(12).enumerated()),id:\.offset){row in
+                     Button("原始来源 \(row.offset+1)"){open(row.element)}.buttonStyle(.link)
+                   }
+                 }
+               }
+             }.font(.callout).padding(12).glass(13)
            }
-         }
-         if source.refs.count>1 {
-           DisclosureGroup("更多原始依据"){
-             ForEach(Array(source.refs.prefix(12).enumerated()),id:\.offset){row in
-               Button("原始来源 \(row.offset+1)"){open(row.element)}.buttonStyle(.link)
-             }
-           }
-         }
-       }.font(.callout).padding(12).glass(13)
+         }.padding(.top,8)
+       }.font(.callout)
      }
    }.padding(.vertical,12)
  }
+ private var basisTitle:String? {
+   switch t.answer_basis {
+   case "observed_statistics": return "本机统计"
+   case "evidence_review": return "本机事实回顾"
+   case "source_lookup": return "原始依据"
+   case "source_quotes": return "本机检索"
+   default: return nil
+   }
+ }
+
 }

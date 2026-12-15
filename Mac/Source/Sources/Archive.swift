@@ -64,7 +64,7 @@ struct ArchiveInfo:Decodable {
  var lastSemantic=Date.distantPast
  var next=Date.distantPast
  func step(_ log:Journal,day:String?=nil,retry:Bool=false,manual:Bool=false,summary:String?=nil){
-   guard MemoryStore.active==0,enabled,!busy,!log.paused,Worker.vaultID != nil,
+   guard MemoryStore.active==0,enabled,!busy,!BackgroundUnderstanding.shared.busy,!log.paused,Worker.vaultID != nil,
          day != nil || retry || manual || Date()>=next else{return}
    let cool=ProcessInfo.processInfo.thermalState == .nominal && !ProcessInfo.processInfo.isLowPowerModeEnabled
    if !manual && !retry && day==nil && (!cool || !log.blockers.isEmpty || LifeLogIdleSeconds()<90) {
@@ -142,6 +142,8 @@ struct ArchiveView:View {
       Button("重新整理当天"){reader.requested=true;archive.step(log,day:dayKey(reader.date))}.disabled(archive.busy || !archive.enabled || log.paused)
       if archive.failures>0 {Button("重试识别"){archive.step(log,retry:true)}.disabled(archive.busy || !archive.enabled || log.paused)}
     }
+    Divider()
+    BackgroundUnderstandingSettings(log:log)
     if !reader.tip.isEmpty {Text(reader.tip).font(.caption)}
     if let report=reader.report {
       ScrollView {ReportReader(markdown:report.report.markdown,period:report.period,totals:report.totals,coverage:report.coverage)}

@@ -6,7 +6,7 @@ import SwiftUI
 enum InstallLifecycle {
     static let bundleIdentifier = "local.personal.LifeLog"
     static let preferred = URL(fileURLWithPath:"/Applications/LifeLog.app",isDirectory:true)
-    static let candidatePage = URL(string:"https://github.com/joemaskff-blip/LifeLog-Local/actions/workflows/checks.yml?query=branch%3Adevelopment%2Fcp35-r2-install-candidate")!
+    static let candidatePage = URL(string:"https://github.com/joemaskff-blip/LifeLog-Local/actions/workflows/checks.yml?query=branch%3Adevelopment%2Fcp36-40-local-intelligence")!
 
     static func isStandard(_ bundle: URL, identifier: String?, preferred destination: URL = InstallLifecycle.preferred) -> Bool {
         let exact=bundle.standardizedFileURL

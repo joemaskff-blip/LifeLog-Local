@@ -785,6 +785,101 @@
         "Tests/test_candidate_package.py"
       ],
       "device_verified": false
+    },
+    {
+      "stage": "CP36",
+      "goal": "Local model analysis and evidence-constrained understanding",
+      "status": "partial",
+      "execution_chain": "Pinned Qwen/BGE comparison, independent development and holdout fixtures, coverage and literal evidence",
+      "persistence": "Local controlled vault; independent synthetic verification; no external uploads",
+      "input_output": "Verified inputs and exact units produce bounded, traceable output",
+      "known_defect": "Remaining quality, platform and live-device checks are reported separately; CI does not prove real device acceptance",
+      "device_acceptance": "Use one model at a time, check speed and memory on controlled device",
+      "ci": "Exact candidate Actions run; read actual jobs and associated test reports",
+      "source": [
+        "Mac/WorkerSource/understanding_model.py"
+      ],
+      "tests": [
+        "Mac/test361_cp36_models.py"
+      ],
+      "test_status": "See exact test/evaluation reports; distinguish synthetic, real-model, native and real-device outcomes",
+      "device_verified": false
+    },
+    {
+      "stage": "CP37",
+      "goal": "Opt-in vault-bound background understanding",
+      "status": "partial",
+      "execution_chain": "Persistent jobs, consent, idle/pressure/sleep and encrypted lease",
+      "persistence": "Local controlled vault; independent synthetic verification; no external uploads",
+      "input_output": "Verified inputs and exact units produce bounded, traceable output",
+      "known_defect": "Remaining quality, platform and live-device checks are reported separately; CI does not prove real device acceptance",
+      "device_acceptance": "Use allowed inputs, validate automatic collection→understanding, resource, restart and cancellation",
+      "ci": "Exact candidate Actions run; read actual jobs and associated test reports",
+      "source": [
+        "Mac/Source/Sources/BackgroundUnderstanding.swift"
+      ],
+      "tests": [
+        "Mac/test370_background_understanding.py"
+      ],
+      "test_status": "See exact test/evaluation reports; distinguish synthetic, real-model, native and real-device outcomes",
+      "device_verified": false
+    },
+    {
+      "stage": "CP38",
+      "goal": "Evidence-backed personal assistant and bounded synthesis",
+      "status": "partial",
+      "execution_chain": "Fixed local tools, scope-aware facts and source quotes, explicit partial answer",
+      "persistence": "Local controlled vault; independent synthetic verification; no external uploads",
+      "input_output": "Verified inputs and exact units produce bounded, traceable output",
+      "known_defect": "Remaining quality, platform and live-device checks are reported separately; CI does not prove real device acceptance",
+      "device_acceptance": "Compare meaningful personal questions with their underlying evidence; opt-in materials only",
+      "ci": "Exact candidate Actions run; read actual jobs and associated test reports",
+      "source": [
+        "Mac/WorkerSource/chat_synthesis.py"
+      ],
+      "tests": [
+        "Mac/test380_dialogue.py"
+      ],
+      "test_status": "See exact test/evaluation reports; distinguish synthetic, real-model, native and real-device outcomes",
+      "device_verified": false
+    },
+    {
+      "stage": "CP39",
+      "goal": "Consistent observed time and readable labels",
+      "status": "partial",
+      "execution_chain": "Single-device exact app vs cross-device union, exact integer milliseconds, unknown separate from zero",
+      "persistence": "Local controlled vault; independent synthetic verification; no external uploads",
+      "input_output": "Verified inputs and exact units produce bounded, traceable output",
+      "known_defect": "Remaining quality, platform and live-device checks are reported separately; CI does not prove real device acceptance",
+      "device_acceptance": "Ask the same app question with explicit matching device/date and compare sidebar",
+      "ci": "Exact candidate Actions run; read actual jobs and associated test reports",
+      "source": [
+        "docs/dev/CP39-STATISTICS.md"
+      ],
+      "tests": [
+        "Mac/test360_activity_scopes.py"
+      ],
+      "test_status": "See exact test/evaluation reports; distinguish synthetic, real-model, native and real-device outcomes",
+      "device_verified": false
+    },
+    {
+      "stage": "CP40",
+      "goal": "Bounded longitudinal scale and derived visibility safety",
+      "status": "partial",
+      "execution_chain": "Measured Linux synthetic 100k/1M records; preserve limits, backups and evidence after privacy changes",
+      "persistence": "Local controlled vault; independent synthetic verification; no external uploads",
+      "input_output": "Verified inputs and exact units produce bounded, traceable output",
+      "known_defect": "Remaining quality, platform and live-device checks are reported separately; CI does not prove real device acceptance",
+      "device_acceptance": "Check ordinary long-running, sleep/wake and actual Mac resources; no destructive restore to real vault",
+      "ci": "Exact candidate Actions run; read actual jobs and associated test reports",
+      "source": [
+        "docs/dev/CP40-CAPACITY.md"
+      ],
+      "tests": [
+        "Mac/test361_cp40_statistics_cursor.py"
+      ],
+      "test_status": "See exact test/evaluation reports; distinguish synthetic, real-model, native and real-device outcomes",
+      "device_verified": false
     }
   ],
   "candidate_evidence": "CI builds bind each row to GITHUB_SHA and Actions URL in CAPABILITY-EVIDENCE.json; confirm all actual job conclusions separately.",

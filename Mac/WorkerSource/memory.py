@@ -12,6 +12,31 @@ EVIDENCE_POLICY=True
 RELEVANCE_POLICY=True
 NATURAL_QUERY=re.compile(r'[\u3400-\u9fff]{7,}')
 BROAD_QUERY=re.compile(r'还要|还是|或者|分别|同时|以及|对比|怎么变|有没有改|新旧|原来|旧安排|哪些|哪几|有没有.*变|过去|先后')
+# Strict only when the question actually supplies an identity. Natural
+# descriptions without one must not lose valid semantic alternatives.
+QUOTED_TITLE=re.compile(r'《([^《》\r\n]{2,48})》')
+EXPLICIT_KEY=re.compile(r'(?:项目编号|合同编号|工单编号|订单号|单号|项目代号|活动代码)\s*[:：#]?\s*([a-z]{1,10}[-_][a-z0-9][a-z0-9_-]{0,22})(?![a-z0-9_-])')
+EXACT_SPAN=re.compile(r'[\u3400-\u9fff]{2,}|[a-z0-9]{2,}')
+
+def scoped_identity(q):
+ # Identity evidence is matched against the complete original or correction,
+ # not against the short embedding window, and never altered by the model.
+ titles=tuple(x.strip() for x in QUOTED_TITLE.findall(q) if x.strip())
+ keys=tuple(EXPLICIT_KEY.findall(q))
+ def permits(text):
+    return (all(title in text for title in titles) and
+            all(re.search(r'(?<![a-z0-9_-])'+re.escape(key)+r'(?![a-z0-9_-])',text) for key in keys))
+ return permits
+
+def lexical_fragments(value):
+ # Do not award spurious credit for spaces, punctuation, or character
+ # concatenation across independent sentences. Keep CJK bigrams and Latin terms.
+ result=set()
+ for span in EXACT_SPAN.findall(value):
+    if re.fullmatch(r'[a-z0-9]+',span):result.add(span)
+    else:result.update(span[i:i+2] for i in range(len(span)-1))
+ return result
+
 def relevant_tail(query,hits):
  # For a natural single-topic question with a strongly supported leader,
  # do not dump the low-similarity semantically associated tail. Keep exact
@@ -342,7 +367,8 @@ def run(con,home,api,args,request):
  topic=topical_query(q) if TOPICAL_FLOOR>0 and not literal and ' + ' not in q else ''
  topical_scores={}
  scores,ready,warning=index(home,parts,'' if literal else q,batch,args.reserve_mib,api.available,{k for _,units in records for k,_ in units},getattr(args,'guard',None),topic,topical_scores)
- hits=[];terms=[w for w in q.split() if w!='+'];grams={q[i:i+2] for i in range(len(q)-1)}
+ hits=[];terms=[w for w in q.split() if w!='+'];grams=lexical_fragments(q)
+ identity=scoped_identity(q) if not literal else None
  for e,units in records:
     best=None
     if q:
@@ -352,11 +378,14 @@ def run(con,home,api,args,request):
         if ' + ' in q and not literal and terms and all(w in normalize(e.get('edited') or content(e)) for w in terms):
             best=(1,next((part for k,part in units if terms[0] in normalize(part)),''),'原词匹配',0.0)
         normalized_record=normalize(e.get('edited') or content(e))
+        if identity is not None and not identity(normalized_record):continue
         for k,part in ([] if literal else units):
             s=normalize(part);sim=scores.get(k,0)
             exact=all(w in s for w in terms)
             if not exact and not semantic_allowed(q,normalized_record,sim,topical_scores.get(k,0),bool(topic)):continue
-            score=sim+int(exact)+0.32*sum(g in s for g in grams)/max(1,len(grams))
+            # Score only actual lexical overlap within the candidate window.
+            lexical=lexical_fragments(s)
+            score=sim+int(exact)+0.32*len(grams&lexical)/max(1,len(grams))
             if best is None or score>best[0]:best=(score,part,'原词匹配' if exact else '语义相近',sim)
     elif filters or not raw:
         best=(0,units[0][1] if units else '暂无识别文字','按时间' if filters else '最近记录',0.0)

@@ -180,11 +180,12 @@ struct LLPeriodicReport:Decodable {
     private var nextCache=Date.distantPast
     private var nextKnowledge=Date.distantPast
     private var active=false
+    var isBusy:Bool {active}
     private struct KnowledgeTick:Decodable {let scanned:Int;let cycle_complete:Bool}
     func step(_ log:Journal){
         let identity=Worker.vaultID
         if session != identity {session=identity;next = .distantPast;nextCache = .distantPast;nextKnowledge = .distantPast}
-        guard identity != nil,!log.paused,!log.busy,!Archive.shared.busy,
+        guard identity != nil,!log.paused,!log.busy,!Archive.shared.busy,!BackgroundUnderstanding.shared.busy,
               log.blockers.isEmpty,MemoryStore.active==0,
               !active,Date()>=next,LifeLogIdleSeconds()>=125,
               !ProcessInfo.processInfo.isLowPowerModeEnabled,

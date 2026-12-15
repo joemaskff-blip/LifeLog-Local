@@ -1,4 +1,4 @@
-# LifeLog Local 0.35.0 · candidate
+# LifeLog Local 0.40.0 · candidate
 
 [简体中文](README.zh-CN.md) · [Candidate installation and verification](docs/dev/CP35-R2-INSTALL-ACCEPTANCE.md) · [Agent handoff](docs/AGENT-HANDOFF.md)
 

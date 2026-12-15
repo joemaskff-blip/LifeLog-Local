@@ -89,10 +89,7 @@ enum LLStatCalendar {
     }
 }
 func statDuration(_ ms:Int64?) -> String {
-    guard let ms else{return "未知"}
-    let m=ms/60_000
-    if ms>0 && m==0 {return "< 1 分钟"}
-    return m<60 ? "\(m) 分钟" : "\(m/60) 小时 \(m%60) 分"
+    ActivityDurationText.format(ms)
 }
 
 @MainActor final class ResearchDashboardStore:ObservableObject {

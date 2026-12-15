@@ -1,8 +1,8 @@
 # LifeLog Local · Agent handoff / 开发交接
 
 Repository https://github.com/joemaskff-blip/LifeLog-Local
-Current handoff: CP35-R2 installation candidate. Start from the actual candidate commit identified in the build verification and CI, not the old 0.12 release.
-[标准安装与回滚验收](dev/CP35-R2-INSTALL-ACCEPTANCE.md).
+Current handoff: CP36–CP40 local intelligence candidate, based on CP35-R2 installation. Start from the actual candidate commit identified in the build verification and CI, not the old 0.12 release.
+[标准安装与回滚验收](dev/CP35-R2-INSTALL-ACCEPTANCE.md) · [0.40.0 候选验收](dev/CP40-CANDIDATE-ACCEPTANCE.md).
 
 ## 接棒提示词
 

@@ -1,4 +1,4 @@
-# LifeLog Local 0.35.0 · development
+# LifeLog Local 0.40.0 · development
 
 Apple Silicon · macOS 26+ · Apple Command Line Tools · Simplified Chinese UI
 

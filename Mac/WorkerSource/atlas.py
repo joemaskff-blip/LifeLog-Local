@@ -405,6 +405,29 @@ def chat_quote(body):
  if not body or record_instruction(body):return None
  return next((x for x in natural_units(body) if 4<=len(x)<=240),None)
 
+def verificated_chat_row(c,home,api,raw,privacy,memo):
+ row=chat_history.history_row(raw,privacy)
+ if not row:return None
+ receipts=row.get('_extracts_v1',[])
+ if not isinstance(receipts,list) or len(receipts)>8:return None
+ if not receipts:return row
+ stats=module('statistics')
+ understood=module('understandings')
+ for triplet in receipts:
+    if (not isinstance(triplet,list) or len(triplet)!=3 or
+            any(not isinstance(x,str) or not x for x in triplet)):
+        return None
+    ref,day,fingerprint=triplet
+    key=(ref,day,'dialogue_receipt')
+    try:
+        if key not in memo:
+            data=understood.extract(c,home,api,stats,ref,day=day)
+            memo[key]=data[-1] if data else None
+        if memo[key]!=fingerprint:return None
+    except (ValueError,TypeError,KeyError):return None
+ return row
+
+
 def chat(c,home,api,args,req,fences,privacy):
  import uuid
  c.executescript("""
@@ -456,7 +479,7 @@ def chat(c,home,api,args,req,fences,privacy):
         if not name or not isinstance(raw,str) or not re.fullmatch(r'[1-9][0-9]{0,17}',raw):
             raise ValueError('需要可重查的本机统计回答')
         one=c.execute('SELECT payload FROM ll_turns WHERE name=? AND seq=?',(name,int(raw))).fetchone()
-        existing=chat_history.history_row(one[0],privacy) if one else None
+        existing=verificated_chat_row(c,home,api,one[0],privacy,{}) if one else None
         if existing is None:raise ValueError('旧回答已撤销或不存在，不能重新核对')
         revalidated=chat_history.validate_plan(existing.get('plan'),api)
         question=existing["question"]
@@ -465,8 +488,14 @@ def chat(c,home,api,args,req,fences,privacy):
         if not question:raise ValueError('请在使用中的对话输入问题')
     if not name:name=new_name()
     prior=c.execute('select context,payload from ll_turns where name=? order by seq desc limit 1',(name,)).fetchone()
-    previous=chat_history.history_row(prior[1],privacy) if prior else None
+    previous=verificated_chat_row(c,home,api,prior[1],privacy,{}) if prior else None
     stable_plan=previous.get('plan') if previous else None
+    if previous and not stable_plan and previous.get('answer_basis')=='source_lookup':
+        for earlier, in c.execute('SELECT payload FROM ll_turns WHERE name=? ORDER BY seq DESC LIMIT 8',(name,)):
+            old=verificated_chat_row(c,home,api,earlier,privacy,{})
+            if not old:break
+            if old.get('plan'):
+                stable_plan=old['plan'];break
     can_follow=bool(previous)
     ref=None if revalidated else re.search(chat_queries.REF,question)
     own=not c.in_transaction
@@ -538,8 +567,13 @@ def chat(c,home,api,args,req,fences,privacy):
     if answer is None:answer=reply(home,query,sources)
     data=dict(question=question,answer=answer,sources=sources,status='available',plan=p if scoped else None,_privacy=privacy,
               _content=snapshot_content if scoped else None)
+    data['answered_ms']=api.now()
+    data['answer_basis']=('source_lookup' if ref else 'evidence_review' if scoped and (p['kind'] in ('overview','event') or p.get('recap'))
+                           else 'observed_statistics' if scoped else 'source_quotes')
     if scoped:data['_scope_v1']=dict(statistics=revision,input=input_stamp)
     elif stamp:data['_model_v1']=model
+    extracts=[item.pop('_derived_receipt') for item in sources if '_derived_receipt' in item]
+    if extracts:data['_extracts_v1']=extracts
     payload=encode(data)
     with c:
         if not c.in_transaction:c.execute('BEGIN IMMEDIATE')
@@ -558,7 +592,7 @@ def chat(c,home,api,args,req,fences,privacy):
     if fences.current(c)!=privacy:raise ValueError('来源可见性已变化，请重新读取对话')
     content_revision=fences.content(c)
     memo={}
-    turns=[chat_history.display(chat_history.history_row(raw,privacy),seq,c,api,revision,model,memo)
+    turns=[chat_history.display(verificated_chat_row(c,home,api,raw,privacy,memo),seq,c,api,revision,model,memo)
            for seq,raw in c.execute('SELECT seq,payload FROM ll_turns WHERE name=? ORDER BY seq',(name,))]
  finally:
     if own:c.rollback()

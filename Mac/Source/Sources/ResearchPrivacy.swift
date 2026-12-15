@@ -116,6 +116,15 @@ enum ResearchPrivacy {
               ('ll_live_visibility_item_update_v1','ll_live_visibility_item_delete_v1','ll_live_visibility_item_insert_v1'))
           AND (reviews=0 OR 3=(SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name IN
               ('ll_live_visibility_review_insert_v1','ll_live_visibility_review_update_v1','ll_live_visibility_review_delete_v1')))
+          AND (NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='texts') OR 3=(
+               SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name IN
+               ('ll_live_visibility_derived_text_insert_v1','ll_live_visibility_derived_text_update_v1','ll_live_visibility_derived_text_delete_v1')))
+          AND (NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='local_media') OR 3=(
+               SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name IN
+               ('ll_live_visibility_derived_media_insert_v1','ll_live_visibility_derived_media_update_v1','ll_live_visibility_derived_media_delete_v1')))
+          AND (NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='recognition_jobs') OR 3=(
+               SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name IN
+               ('ll_live_visibility_derived_recognition_insert_v1','ll_live_visibility_derived_recognition_update_v1','ll_live_visibility_derived_recognition_delete_v1')))
         """
         var stmt:OpaquePointer?
         defer{sqlite3_finalize(stmt)}

@@ -17,9 +17,10 @@ DAY_MS=86_400_000
 MAX_DAYS=3660
 MAX_REFRESH_DAYS=31
 MAX_DAY_ROWS=12000
-# A bounded expansion keeps a five-year 72-item/day synthetic profile
-# within budget even after counting the adjacency windows for pairing.
+# Adjacent civil days share their endpoint window. Bound both unique rows
+# read per operation and repeated in-memory visits; never fill unscanned days.
 MAX_REQUEST_ROWS=320000
+MAX_REQUEST_VISITS=640000
 MAX_EVIDENCE=200
 TIMEZONE='UTC+08:00'
 CATEGORIES=('浏览','AI 工具','沟通','文档','开发','创作','交易软件','影音','随记','录音','截图','通知','分享','采集缺口','未知')
@@ -115,19 +116,48 @@ def table_exists(con,table):
     return con.execute('SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=?',(table,)).fetchone() is not None
 
 
-def rows_for(con,api,key):
-    left,right=api.bounds(key)
+def rows_between(con,left,right,limit):
     optional=table_exists(con,'ll_review')
     state=",r.state,r.correction" if optional else ",'',''"
     join=" LEFT JOIN ll_review r ON r.id=i.id" if optional else ""
     q=("SELECT i.id,i.at,i.first_seen,i.kind,i.device,i.app,i.precision,i.origin,i.flags"
        +state+" FROM items i INDEXED BY events_time"+join+" WHERE i.at>=? AND i.at<? ORDER BY i.at,i.id LIMIT ?")
-    source=list(con.execute(q,(left-api.MAX_INTERVAL,right+api.MAX_INTERVAL,MAX_DAY_ROWS+1)))
+    source=list(con.execute(q,(left,right,limit+1)))
     projected=[]
-    for i,t,first,kind,dev,app,prec,origin,flags,review,text in source[:MAX_DAY_ROWS]:
+    for i,t,first,kind,dev,app,prec,origin,flags,review,text in source[:limit]:
         projected.append(dict(id=i,at=t,first=first,kind=kind,device=dev,app=app,precision=prec,origin=origin,
                               flags=flags,state=review or '',tags=corrections(review,text)))
-    return projected,len(source)>MAX_DAY_ROWS
+    return projected,len(source)>limit
+
+
+def rows_for(con,api,key):
+    left,right=api.bounds(key)
+    return rows_between(con,left-api.MAX_INTERVAL,right+api.MAX_INTERVAL,MAX_DAY_ROWS)
+
+
+class SlidingRows:
+    """At most one complete adjacent-day window, inside the same SQL snapshot."""
+    def __init__(self,con,api):
+        self.con,self.api=con,api
+        self.window=[];self.prev=None
+
+    def read(self,key):
+        left,right=self.api.bounds(key)
+        lo,hi=left-self.api.MAX_INTERVAL,right+self.api.MAX_INTERVAL
+        prev=self.prev
+        if (self.con.in_transaction and prev is not None and
+                prev[0]<=lo<=prev[1]<=hi):
+            retained=[r for r in self.window if r['at']>=lo]
+            fresh,clipped=rows_between(self.con,prev[1],hi,MAX_DAY_ROWS-len(retained))
+            current=retained+fresh
+        else:
+            fresh,clipped=rows_between(self.con,lo,hi,MAX_DAY_ROWS)
+            current=fresh
+        # Never reuse a clipped or out-of-transaction projection. It might
+        # be missing the very endpoint the subsequent civil day needs.
+        self.prev=(lo,hi) if self.con.in_transaction and not clipped else None
+        self.window=current if self.prev is not None else []
+        return current,clipped,len(fresh)
 
 
 BLOCKED_FLAGS=('待审核','待审','待核','隔离','内容变更','待确认')
@@ -148,7 +178,7 @@ def observed_clock(row):
             and not any(tag in (row['flags'] or '') for tag in BAD_CLOCK))
 
 
-def build_day(con,api,key,rows,clipped):
+def build_day(con,api,key,rows,clipped,paired=None):
     left,right=api.bounds(key)
     if clipped:
         # Do not pair across a source slice with missing endpoints.
@@ -161,7 +191,7 @@ def build_day(con,api,key,rows,clipped):
         points.append(dict(id=row['id'],day=key,kind=row['kind'],device=safe_device(row['device']),app=row['app'],
                            category=values[0],categories=list(values),classification_basis=basis,start_ms=row['at'],
                            end_ms=None,refs=[row['id']],time_observed=observed_clock(row),precision=row['precision']))
-    grouped=api.sessions(con,key)
+    grouped=api.sessions(con,key,source_rows=rows) if paired is None else paired
     for p in points:
         if p['kind']=='gap':signals.append(dict(kind='gap',device=p['device'],categories=[],refs=p['refs']))
     for window in grouped['sessions']:
@@ -191,6 +221,32 @@ def within(item,category,device):
 
 def duration(api,windows):
     return api.merge_ms((x['start_ms'],x['end_ms']) for x in windows) if windows else None
+
+
+def sidebar_activity(con,api,key,paired,as_of):
+    """Exact labels per device; the same eligible sessions as numerical chat.
+
+    The sidebar is intentionally not a cross-device alias bucket. Machine
+    coverage_ms is nullable; legacy scalar report.coverage stays backward
+    compatible while current UI uses the nullable metric.
+    """
+    rows,clipped=rows_for(con,api,key)
+    current=build_day(con,api,key,rows,clipped,paired)
+    windows=current['sessions']
+    groups=defaultdict(list)
+    for w in windows:
+        groups[(w['device'],w['app'])].append(w)
+    metrics=[dict(device=device,app=app,elapsed=duration(api,group),
+                  observed_through_ms=max(w['end_ms'] for w in group))
+             for (device,app),group in groups.items()]
+    metrics.sort(key=lambda m:(-m['elapsed'],m['device'],m['app']))
+    observed=duration(api,windows)
+    uncertain=current['truncated'] or bool(current['signals'])
+    status='limited' if current['truncated'] else 'observed' if observed is not None and not uncertain else 'partial' if current['points'] or uncertain else 'unknown'
+    return metrics,dict(day=key,timezone=TIMEZONE,unit='ms',observed_ms=observed,
+        snapshot_at_ms=as_of,observed_through_ms=max((w['end_ms'] for w in windows),default=None),
+        status=status,complete_coverage=False,unknown_intervals_excluded=True,
+        basis='single_device_exact_app_foreground',total_basis='observed_foreground_union')
 
 
 def setup_cache(con):
@@ -260,7 +316,8 @@ def span(con,api,first,last,category,device,limit,write=False,provenance=None,co
     cache=table_exists(con,'ll_stats_days')
     days=[];cats={};devs={};samples=[];content=[];refs=set()
     app_totals={};site_totals={};hour_totals={}
-    seen_ms=event_count=anomalies=unreliable=gaps=used=hits=total_samples=0
+    seen_ms=event_count=anomalies=unreliable=gaps=used=visits=hits=total_samples=0
+    slider=SlidingRows(con,api)
     uncertain=truncated=False
     range_n=(last-first).days+1
     for delta in range(range_n):
@@ -268,12 +325,13 @@ def span(con,api,first,last,category,device,limit,write=False,provenance=None,co
         if uncertain:
             days.append(dict(day=key,observed_ms=None,events=0,status='unknown',reason='range_scan_limit'))
             continue
-        rows,clipped=rows_for(con,api,key)
-        if used+len(rows)>MAX_REQUEST_ROWS:
+        rows,clipped,fresh=slider.read(key)
+        if used+fresh>MAX_REQUEST_ROWS or visits+len(rows)>MAX_REQUEST_VISITS:
             uncertain=truncated=True
             days.append(dict(day=key,observed_ms=None,events=0,status='unknown',reason='range_scan_limit'))
             continue
-        used+=len(rows)
+        used+=fresh
+        visits+=len(rows)
         current,hit=per_day(con,api,key,rows,clipped,cache,write)
         hits+=int(hit)
         if current['truncated']:

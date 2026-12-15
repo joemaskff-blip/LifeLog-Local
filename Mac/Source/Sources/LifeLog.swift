@@ -4,8 +4,7 @@ import SwiftUI
 import Combine
 
 private func duration(_ ms: Int) -> String {
-    let seconds = ms/1000
-    return String(format:"%02d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60)
+    ActivityDurationText.format(Int64(ms))
 }
 // Two static washes behind a small number of native material surfaces.
 // Keep scrolling rows solid, and honour the system transparency preference.
@@ -111,17 +110,22 @@ private struct DaySummary: View {
                 Spacer()
                 Image(systemName:"chart.bar.fill").foregroundStyle(.secondary)
             }.font(.system(size:12))
-            Text(duration(report.coverage)).font(.system(size:28,weight:.semibold,design:.rounded)).monospacedDigit()
+            Text(report.statScope == nil ? duration(report.coverage) : ActivityDurationText.format(report.statScope?.observed_ms)).font(.system(size:28,weight:.semibold,design:.rounded)).monospacedDigit()
                 .help("选定日期内已配对的前台区间，跨设备重叠只计一次")
             Text("\(report.total) 条记录  ·  \(report.counts["image",default:0]) 张图片")
                 .foregroundStyle(.secondary).font(.system(size:12))
             if !report.stats.isEmpty {
                 Divider().padding(.vertical,2)
+                Text("按设备分列 · 未覆盖时段不计").font(.caption2).foregroundStyle(.secondary)
+                    .help("列表是单台设备上、同名应用的已观测时长；问答可能合并多台设备后去重。")
                 ForEach(Array(report.stats.prefix(4).indices),id:\.self) { i in
                     let stat=report.stats[i]
                     HStack(spacing:7) {
                         Circle().fill(colors[i]).frame(width:7,height:7)
-                        Text(verbatim:stat.app).lineLimit(1)
+                        VStack(alignment:.leading,spacing:1) {
+                            Text(verbatim:stat.app).lineLimit(1)
+                            Text(verbatim:stat.device).font(.caption2).lineLimit(1).foregroundStyle(.secondary)
+                        }
                         Spacer(minLength:2)
                         Text(duration(stat.elapsed)).monospacedDigit().foregroundStyle(.secondary)
                     }.font(.system(size:12)).help(stat.device+" · "+stat.app)
@@ -621,7 +625,10 @@ struct Dashboard: View {
         }
         if let r=log.report {
             group("选定日期  ·  "+r.day,"calendar") {
-                Text("前台时长合并跨设备重叠区间。未配对时段不计入总时长。").foregroundStyle(.secondary)
+                Text("总前台时长跨设备合并。下方各行统计单台设备的同名应用；未知与未配对时段不计。").foregroundStyle(.secondary)
+                if let end=r.statScope?.observed_through_ms {
+                    Text("已观测至 "+Self.activityClock(end)+"（北京时间）").font(.caption).foregroundStyle(.secondary)
+                }
                 ForEach(Array(r.stats.indices),id:\.self){ i in
                     HStack {
                         Text("\(r.stats[i].device) · \(r.stats[i].app)")
@@ -645,6 +652,13 @@ struct Dashboard: View {
                 }
             }
         }
+    }
+    private static func activityClock(_ ms:Int64) -> String {
+        let f=DateFormatter()
+        f.locale=Locale(identifier:"zh_CN")
+        f.timeZone=china
+        f.dateFormat="MM-dd HH:mm"
+        return f.string(from:Date(timeIntervalSince1970:Double(ms)/1_000))
     }
     @ViewBuilder private var settingsPage:some View {
         group("自动采集","slider.horizontal.3") {
@@ -777,6 +791,10 @@ final class Launcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var item: NSStatusItem!
     let log = Journal()
     @MainActor static func main() {
+        if CommandLine.arguments.dropFirst().elementsEqual(["--activity-format-smoke-test"]) {
+            do {try ActivityDurationText.smoke(); print("activity format passed"); exit(0)}
+            catch {fputs(error.localizedDescription+"\n",stderr);exit(1)}
+        }
         if CommandLine.arguments.count==2,CommandLine.arguments[1]=="--version" {
             let info=Bundle.main.infoDictionary ?? [:]
             let v=info["CFBundleShortVersionString"] as? String ?? "unknown"
@@ -932,7 +950,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool) -> Bool {show();return true}
     func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
         guard Worker.vaultID != nil else {return .terminateNow}
-        if log.busy || Archive.shared.busy || MemoryStore.active>0 {
+        BackgroundUnderstanding.shared.suspend()
+        if log.busy || Archive.shared.busy || MemoryStore.active>0 || BackgroundUnderstanding.shared.busy {
             let alert=NSAlert()
             alert.messageText="正在处理本机数据"
             alert.informativeText="请等当前操作结束，再退出并锁定资料库。"

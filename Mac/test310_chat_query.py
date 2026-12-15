@@ -160,7 +160,18 @@ sys.modules['<run_path>']=type('API',(),p); sys.argv=sys.argv[1:]; sys.exit(d['m
 
     def test_late_ingest_marks_old_aggregate_but_keeps_typed_follow_up(self):
         one=self.ask('今天使用抖音多久？')
-        self.worker('log',[dict(id=str(uuid.uuid4()),app='随记',kind='note',at=self.clock,body='合成的迟到条目。')])
+        added=[str(uuid.uuid4()) for _ in range(5)]
+        def remove_fixture_events():
+            with closing(sqlite3.connect(self.home/'LifeLog.sqlite3')) as c,c:
+                c.executemany("DELETE FROM items WHERE id=?",[(ref,) for ref in added])
+        self.addCleanup(remove_fixture_events)
+        self.worker('log',[dict(id=added[0],app='随记',kind='note',at=self.clock,body='合成的迟到条目。'),
+                           dict(id=added[1],app='ChatGPT',kind='open',at=self.clock-M*2,body=''),
+                           dict(id=added[2],app='ChatGPT',kind='close',at=self.clock-M,body='')])
+        unchanged=self.worker('memory',dict(atlas='1',mode='chat',key=one['key']))
+        self.assertEqual(unchanged['turns'][0],one['turns'][0])
+        self.worker('log',[dict(id=added[3],app='抖音',kind='open',at=self.clock+2*M,body=''),
+                           dict(id=added[4],app='抖音',kind='close',at=self.clock+3*M,body='')])
         two=self.ask('那昨天呢？',one['key'])
         self.assertEqual(two['turns'][0]['status'],'needs_refresh')
         self.assertEqual(two['turns'][0]['freshness_reason'],'scope_changed')

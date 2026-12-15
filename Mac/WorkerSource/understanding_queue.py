@@ -111,3 +111,148 @@ def sweep(c,n,now,project):
     result=dict(scanned=scanned,changed=changed,cycle_complete=seeded and not remaining)
     if errors:result['deferred']=errors
     return result
+
+# CP37. Raw text never lives in the scheduler. A model page is checkpointed
+# using the SAME visible-source cache used by the manual inference path.
+MODEL_TABLE='ll_understanding_model_jobs_v1'
+MODEL_META='ll_understanding_model_meta_v1'
+MODEL_KINDS=('note','image','voice','article','share')
+MODEL_KINDS_SQL="('note','image','voice','article','share')"
+MODEL_RETRY_MS=60_000
+MODEL_LEASE_MS=10*60_000  # one claim; next launch can recover sooner under the process lock
+MODEL_SEED=32
+MODEL_MAX_PAGES=4096
+MODEL_MAX_OFFSET=10_000_000
+
+
+def model_setup(c,version):
+    setup(c)
+    c.execute(f"""CREATE TABLE IF NOT EXISTS {MODEL_TABLE}(
+       ref TEXT PRIMARY KEY,kind TEXT NOT NULL,first_seq INTEGER NOT NULL,last_seq INTEGER NOT NULL,
+       offset INTEGER NOT NULL DEFAULT 0,pages INTEGER NOT NULL DEFAULT 0,missing INTEGER NOT NULL DEFAULT 0,
+       due INTEGER NOT NULL DEFAULT 0,attempts INTEGER NOT NULL DEFAULT 0,state TEXT NOT NULL DEFAULT 'pending',
+       reason TEXT NOT NULL DEFAULT '',owner TEXT NOT NULL DEFAULT '') WITHOUT ROWID""")
+    c.execute(f"""CREATE TABLE IF NOT EXISTS {MODEL_META}(
+       id INTEGER PRIMARY KEY CHECK(id=1),version TEXT NOT NULL,
+       cursor TEXT NOT NULL DEFAULT '',seeded INTEGER NOT NULL DEFAULT 0,counter INTEGER NOT NULL DEFAULT 0,
+       model_blocked_until INTEGER NOT NULL DEFAULT 0,hooks TEXT NOT NULL DEFAULT '')""")
+    c.execute(f"INSERT OR IGNORE INTO {MODEL_META}(id,version) VALUES(1,?)",(version,))
+    c.execute(f"CREATE INDEX IF NOT EXISTS ll_understanding_model_status_v1 ON {MODEL_TABLE}(kind,state)")
+    for idx,order in (('old','first_seq,ref'),('new','last_seq DESC,ref')):
+        c.execute(f"CREATE INDEX IF NOT EXISTS ll_understanding_model_{idx}_v1 ON {MODEL_TABLE}(state,kind,{order},due)")
+    # These hooks run in the same transaction as the existing dirty-source
+    # hooks; a projection sweep can drain its own queue without losing model jobs.
+    desired={}
+    for event in ('insert','update'):
+        key=f'll_cp37_model_dirty_{event}_v1'
+        desired[key]=f"""CREATE TRIGGER {key} AFTER {event} ON {TABLE} BEGIN
+        DELETE FROM {MODEL_TABLE} WHERE ref=NEW.ref AND NOT EXISTS(
+          SELECT 1 FROM items WHERE id=NEW.ref AND kind IN {MODEL_KINDS_SQL});
+        INSERT INTO {MODEL_TABLE}(ref,kind,first_seq,last_seq)
+          SELECT id,kind,NEW.first_seq,NEW.last_seq FROM items WHERE id=NEW.ref AND kind IN {MODEL_KINDS_SQL}
+          ON CONFLICT(ref) DO UPDATE SET kind=excluded.kind,last_seq=excluded.last_seq,
+            offset=0,pages=0,missing=0,due=0,attempts=0,state='pending',reason='',owner='';
+        END"""
+    saved=dict(c.execute("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND name IN (?,?)",tuple(desired)).fetchall())
+    dirty_hook_hash=c.execute(f"SELECT hooks FROM {META} WHERE id=1").fetchone()[0]
+    expected=hashlib.sha256(json.dumps([desired,dirty_hook_hash],sort_keys=True).encode()).hexdigest()
+    prior=c.execute(f"SELECT version,hooks FROM {MODEL_META} WHERE id=1").fetchone()
+    if tuple(prior)!=(version,expected) or desired!=saved:
+        for name in desired:
+            if desired[name]==saved.get(name):continue
+            if name in saved:c.execute(f"DROP TRIGGER {name}")
+            c.execute(desired[name])
+        # A once-per-version bounded reseed; caches dedupe unchanged pages.
+        # Avoid scanning the corpus inside this transaction.
+        c.execute(f"UPDATE {MODEL_META} SET version=?,hooks=?,cursor='',seeded=0,model_blocked_until=0 WHERE id=1",
+                  (version,expected))
+
+
+def model_seed(c):
+    cur,done=c.execute(f"SELECT cursor,seeded FROM {MODEL_META} WHERE id=1").fetchone()
+    if done:return True
+    # Inspect a bounded number of physical rows even in an activity-heavy
+    # corpus, then filter kinds. Don't scan for 32 matches across years.
+    rows=c.execute("SELECT id,kind FROM items WHERE id>? ORDER BY id LIMIT ?",(cur,MODEL_SEED+1)).fetchall()
+    for ref,kind in rows[:MODEL_SEED]:
+        if kind not in MODEL_KINDS:continue
+        c.execute(f"""INSERT INTO {MODEL_TABLE}(ref,kind,first_seq,last_seq) VALUES(?,?,0,0)
+                  ON CONFLICT(ref) DO UPDATE SET offset=0,pages=0,missing=0,due=0,
+                    attempts=0,state='pending',reason='',owner='' WHERE state<>'pending'""",(ref,kind))
+    done=len(rows)<=MODEL_SEED
+    c.execute(f"UPDATE {MODEL_META} SET cursor=?,seeded=? WHERE id=1",
+              ('' if done else rows[MODEL_SEED-1][0],int(done)))
+    return done
+
+
+def model_status(c,kinds):
+    state={key:0 for key in ('pending','working','ready','partial','failed','extraction','deferred')}
+    if not c.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?",(MODEL_TABLE,)).fetchone():
+        return state
+    for kind in kinds:
+        for status,count in c.execute(f"SELECT state,count(*) FROM {MODEL_TABLE} WHERE kind=? GROUP BY state",(kind,)):
+            # Retired/private sources aren't a UI progress category.
+            if status in state:state[status]+=count
+    return state
+
+
+def model_claim(c,kinds,now,owner,retry=False):
+    seeded=model_seed(c)
+    count,blocked=c.execute(f"SELECT counter,model_blocked_until FROM {MODEL_META} WHERE id=1").fetchone()
+    if retry:
+        for kind in kinds:
+            # Recover a bounded group without changing consent/visibility.
+            c.execute(f"""UPDATE {MODEL_TABLE} SET state='pending',due=0,attempts=0,reason='',offset=0,pages=0,missing=0
+              WHERE ref IN (SELECT ref FROM {MODEL_TABLE} WHERE kind=? AND state IN ('failed','partial')
+              ORDER BY first_seq,ref LIMIT 32)""",(kind,))
+        c.execute(f"UPDATE {MODEL_META} SET model_blocked_until=0 WHERE id=1");blocked=0
+    # The caller holds an OS-level exclusive scheduler lock; an old working
+    # row is necessarily from a dead / interrupted process. Keep its offset.
+    for kind in kinds:
+        c.execute(f"UPDATE {MODEL_TABLE} SET state='pending',due=0,owner='',reason='interrupted' WHERE kind=? AND state='working'",(kind,))
+    if blocked>now:return None,seeded,'model_unavailable'
+    oldest=(count+1)%OLDEST_SHARE==0
+    order='first_seq,ref' if oldest else 'last_seq DESC,ref'
+    choices=[]
+    for kind in kinds:
+        for state in ('pending','deferred'):
+            row=c.execute(f"""SELECT ref,first_seq,last_seq,offset,pages,missing,attempts
+                FROM {MODEL_TABLE} WHERE kind=? AND state=? AND due<=? ORDER BY {order} LIMIT 1""",
+                (kind,state,now)).fetchone()
+            if row:choices.append(row)
+    if not choices:return None,seeded,'idle'
+    key=(lambda r:(r[1],r[0])) if oldest else (lambda r:(-r[2],r[0]))
+    job=min(choices,key=key);ref=job[0]
+    c.execute(f"UPDATE {MODEL_META} SET counter=? WHERE id=1",((count+1)%OLDEST_SHARE,))
+    c.execute(f"UPDATE {MODEL_TABLE} SET state='working',owner=?,due=? WHERE ref=?",(owner,now+MODEL_LEASE_MS,ref))
+    return tuple(job),seeded,'working'
+
+
+def model_finish(c,job,owner,now,out):
+    ref,_,seq,off,pages,missing,attempts=job
+    status=out['status'];nxt=out.get('next_offset')
+    wait=0;state='pending'
+    if status=='model_unavailable':
+        state='deferred';wait=MODEL_RETRY_MS
+        c.execute(f"UPDATE {MODEL_META} SET model_blocked_until=? WHERE id=1",(now+MODEL_RETRY_MS*10,))
+    elif status in ('cancelled','paused'):
+        state='pending';wait=MODEL_RETRY_MS
+    elif status in ('model_rejected','failed'):
+        attempts+=1;state='failed' if attempts>=MAX_ATTEMPTS else 'deferred'
+        wait=min(MODEL_RETRY_MS*(2**(attempts-1)),600_000)
+    elif status in ('retired','extraction','source_changed'):
+        state={'retired':'retired','extraction':'extraction','source_changed':'pending'}[status]
+        if status=='source_changed':off=pages=missing=attempts=0
+    elif status in ('ready','complete','partial','no_supported_spans','empty','limited','paragraph_too_long','source_window_too_long','needs_review'):
+        pages+=1;missing+=int(status not in ('ready','complete'))
+        if nxt is None:state='partial' if missing else 'ready'
+        elif type(nxt) is int and off<nxt<=MODEL_MAX_OFFSET and pages<MODEL_MAX_PAGES:off=nxt
+        else:state='partial';status='bounded'
+        attempts=0
+    else:
+        # Unknown model-adapter statuses never represent completion.
+        state='failed';status='adapter_status_unknown'
+    c.execute(f"""UPDATE {MODEL_TABLE} SET state=?,reason=?,offset=?,pages=?,missing=?,attempts=?,due=?,owner=''
+                WHERE ref=? AND last_seq=? AND owner=? AND state='working'""",
+                (state,status,off,pages,missing,attempts,now+wait,ref,seq,owner))
+    return state

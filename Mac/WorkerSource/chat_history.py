@@ -1,6 +1,8 @@
 """Versioned history attestations; independent of the global privacy epoch."""
+from bisect import bisect_left
 import datetime as dt
 import hashlib
+import importlib.util
 import json
 import re
 from pathlib import Path
@@ -18,9 +20,9 @@ MAX_ROWS = 320_000
 def statistics_revision():
     root=Path(__file__).resolve().parent
     stamp=hashlib.sha256()
-    for name in ('statistics.py','comparison.py','chat_queries.py'):
+    for name in ('statistics.py','comparison.py','chat_queries.py','chat_synthesis.py','activity_display.py','understanding_model.py'):
         stamp.update(name.encode())
-        stamp.update((root/name).read_bytes())
+        if (root/name).is_file():stamp.update((root/name).read_bytes())
     return stamp.hexdigest()
 
 
@@ -62,6 +64,69 @@ def _scope_count(con,start,end,edges=False):
     return row[0] if row and row[0]<=MAX_ROWS else None
 
 
+
+def query_tool():
+    spec=importlib.util.spec_from_file_location('_ll_history_query',Path(__file__).with_name('chat_queries.py'))
+    out=importlib.util.module_from_spec(spec);spec.loader.exec_module(out);return out
+
+
+def targeted(con,api,plan,lo,hi):
+    """A target interval can depend on *another* app opening on its device.
+    Keep competitor opens/gaps in the envelope of the target's observed
+    attempts. Outside that envelope they cannot change the target pair.
+    """
+    alias=plan.get('app')
+    domain=plan.get('domain')
+    platform=plan.get('platform')
+    sites=plan['kind']=='sites'
+    if plan.get('recap') or plan.get('focus') or plan['kind'] in ('overview','event') or not (alias or (domain and sites)):
+        return None,False
+    tool=query_tool()
+    aliases=set(tool.ALIAS.get(alias,(alias,))) if alias else set()
+    if sites:aliases=set()
+    target_domain=domain.casefold().removeprefix('www.') if domain else None
+    devices={s.casefold() for s in (plan.get('devices') or [plan.get('device','')]) if s}
+    rows=[]
+    begin,end=lo-api.MAX_INTERVAL,hi+api.MAX_INTERVAL
+    for row in con.execute("""SELECT id,at,device,app,kind,flags FROM items INDEXED BY events_time
+                              WHERE at>=? AND at<? ORDER BY at,id LIMIT ?""",(begin,end,MAX_ROWS+1)):
+        rows.append(tuple(row))
+        if len(rows)>MAX_ROWS:return None,True
+    # Unrelated rows can still force resource truncation. Bind boundary
+    # transitions, not raw counts, preserving ordinary unrelated appends.
+    timestamps=[r[1] for r in rows]
+    day_size=86_400_000;seen=0
+    caps=[]
+    stats_spec=importlib.util.spec_from_file_location('_ll_scope_statistics',Path(__file__).with_name('statistics.py'))
+    stats=importlib.util.module_from_spec(stats_spec);stats_spec.loader.exec_module(stats)
+    for start in range(lo,hi,day_size):
+        n=bisect_left(timestamps,start+day_size+api.MAX_INTERVAL)-bisect_left(timestamps,start-api.MAX_INTERVAL)
+        seen+=min(n,stats.MAX_DAY_ROWS+1)
+        caps.append([n>stats.MAX_DAY_ROWS,seen>stats.MAX_REQUEST_ROWS])
+    relevant=[];endpoints={};extra=[]
+    left=plan.get('hours',[0,24])[0]*3600000;right=plan.get('hours',[0,24])[1]*3600000
+    for ident,at,device,app,kind,flags in rows:
+        if devices and device.casefold() not in devices:continue
+        host=app.casefold().removeprefix('www.')
+        if kind=='web' and lo<=at<hi and right>(at-lo)%86_400_000>=max(0,left-72_000) and (
+                platform and tool.douyin_host(host) or sites and host==target_domain):
+            relevant.append([ident,at,device,kind]);continue
+        if aliases and kind in ('open','close') and tool.norm(app) in aliases:
+            relevant.append([ident,at,device,kind])
+            endpoints.setdefault(device,[[],[]])[0 if kind=='open' else 1].append(at)
+        elif aliases and (kind in ('open','gap') or (kind=='close' and '同名文件内容变更' in flags)):
+            extra.append((ident,at,device,kind))
+    for ident,at,device,kind in extra:
+        if device not in endpoints:continue
+        starts,ends=endpoints[device]
+        if not starts:continue
+        # With no matching close yet, a competitor may close the possible
+        # coverage window; stay conservative on its bounded MAX_INTERVAL.
+        last=max(ends[-1] if ends else 0,min(hi+api.MAX_INTERVAL,starts[-1]+api.MAX_INTERVAL) if not ends or ends[-1]<=starts[-1] else 0)
+        if starts[0]<=at<=last:relevant.append([ident,at,device,kind])
+    return [caps,relevant],True
+
+
 def fingerprint(con,api,plan,memo=None):
     """Existing items can only change under the independent privacy gate.
     Observe appends in the fixed query day and adjacent session boundaries.
@@ -69,12 +134,18 @@ def fingerprint(con,api,plan,memo=None):
     """
     out=[]
     for a,b in bounds(plan,api):
-        if memo is not None and (a,b) in memo:
-            counts=memo[(a,b)]
+        key=(a,b, json.dumps([plan.get(k) for k in ('kind','app','domain','platform','recap','focus','devices','device','hours')],sort_keys=True))
+        if memo is not None and key in memo:
+            counts=memo[key]
         else:
-            margin=api.MAX_INTERVAL
-            counts=(_scope_count(con,a,b),_scope_count(con,a-margin,a,True),_scope_count(con,b,b+margin,True))
-            if memo is not None:memo[(a,b)]=counts
+            narrow,used=targeted(con,api,plan,a,b)
+            if used:
+                if narrow is None:return None
+                counts=('target',narrow)
+            else:
+                margin=api.MAX_INTERVAL
+                counts=(_scope_count(con,a,b),_scope_count(con,a-margin,a,True),_scope_count(con,b,b+margin,True))
+            if memo is not None:memo[key]=counts
         if any(x is None for x in counts):return None
         out.append([a,b,*counts])
     return hashlib.sha256(json.dumps(out,separators=(',',':')).encode()).hexdigest()
@@ -91,6 +162,13 @@ def validate_plan(plan,api):
         raise ValueError('旧查询时段无法核验')
     if any(not isinstance(plan.get(k),str) for k in ('device','category','source')):
         raise ValueError('旧查询范围无法核验')
+    for name in ('app','domain'):
+        if plan.get(name) is not None and (not isinstance(plan[name],str) or len(plan[name])>253):
+            raise ValueError('旧查询对象无法核验')
+    f=plan.get('focus')
+    if f is not None and (not isinstance(f,dict) or f.get('mode') not in ('research','recurrence','perspective','decisions')
+                           or not isinstance(f.get('subject'),str) or len(f['subject'])>40):
+        raise ValueError('旧查询主题无法核验')
     return plan
 
 
@@ -131,6 +209,10 @@ def display(row,seq,con,api,revision,model,memo):
     # raw context, query, or generated proof appears in public history.
     value=dict(turn_id=seq,question=row['question'],answer=row.get('answer',''),sources=row['sources'],
                status='needs_refresh' if stale else 'available',can_revalidate=bool(stale and can))
+    if type(row.get('answered_ms')) is int:
+        value['answered_ms']=row['answered_ms']
+    if row.get('answer_basis') in ('observed_statistics','evidence_review','source_lookup','source_quotes'):
+        value['answer_basis']=row['answer_basis']
     if stale:value['freshness_reason']=stale
     return value
 

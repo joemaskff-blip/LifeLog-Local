@@ -20,7 +20,7 @@ FLAGS = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY | os.O_CLOEXEC
 VERSION = r"(?:0|[1-9]\d{0,7})(?:\.(?:0|[1-9]\d{0,7})){1,2}"
 LEGACY = re.compile(r"LifeLog-(" + VERSION + r")(\.app)?", re.ASCII)
 RESOURCES = set("""AppIcon.icns Check.png BuildProvenance.txt Dia.applescript
-timeline.html lifelog.py local_vault_read.py local_typed_views.py analysis.py atlas.py
+timeline.html lifelog.py activity_display.py background_understanding.py chat_synthesis.py local_vault_read.py local_typed_views.py analysis.py atlas.py
 behavior_evidence.py chat_history.py chat_proof.py chat_queries.py comparison.py layers.py
 media_evidence.py memory.py mt5_collector.py mt5_history.py paths.py period_reports.py
 recognition.py research.py research_observations.py research_visibility.py

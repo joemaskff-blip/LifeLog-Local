@@ -44,7 +44,7 @@ jobs:
           persist-credentials: false
       - name: Build, verify signature and run the Swift smoke tests
         run: |
-          if [[ "$GITHUB_REF" == refs/heads/development/cp35-r2-install-candidate ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/development/cp35-r2-install-candidate || "$GITHUB_REF" == refs/heads/development/cp36-40-local-intelligence ]]; then
             export LIFELOG_BUNDLE_PYTHON=1
           fi
           bash Start.command --build-only
@@ -56,8 +56,11 @@ jobs:
             test "$bundleBuild" = 35003
             test "$(cat LifeLog.app/Contents/Resources/BuildProvenance.txt)" = "$GITHUB_SHA"
           fi
-          if [[ "$GITHUB_REF" == refs/heads/development/cp35-r2-install-candidate ]]; then
-            test "$bundleBuild" = 35004
+          if [[ "$GITHUB_REF" == refs/heads/development/cp35-r2-install-candidate || "$GITHUB_REF" == refs/heads/development/cp36-40-local-intelligence ]]; then
+            case "$GITHUB_REF" in
+              refs/heads/development/cp35-r2-install-candidate) test "$bundleBuild" = 35004 ;;
+              refs/heads/development/cp36-40-local-intelligence) test "$bundleBuild" = 40001 ;;
+            esac
             test "$(cat LifeLog.app/Contents/Resources/BuildProvenance.txt)" = "$GITHUB_SHA"
             test "$(plutil -extract CFBundleIdentifier raw LifeLog.app/Contents/Info.plist)" = local.personal.LifeLog
             test "$(plutil -extract LifeLogBundledPython raw LifeLog.app/Contents/Info.plist)" = true
@@ -70,10 +73,12 @@ jobs:
           test "$(LifeLog.app/Contents/MacOS/LifeLog --version)" = "$version ($bundleBuild)"
       - name: Check user-install location and login registration policy
         run: LifeLog.app/Contents/MacOS/LifeLog --install-policy-smoke-test
+      - name: Check localized duration and unknown value presentation
+        run: LifeLog.app/Contents/MacOS/LifeLog --activity-format-smoke-test
       - name: Test disposable encrypted vault, backup and chat persistence
         run: LifeLog.app/Contents/MacOS/LifeLog --vault-smoke-test
       - name: Render synthetic research dashboard in the native app
-        if: github.ref == 'refs/heads/development/cp21-25-research-engine' || github.ref == 'refs/heads/development/cp26-30-final-candidate' || github.ref == 'refs/heads/development/cp31-35-intelligence-engine' || github.ref == 'refs/heads/development/cp35-r1-candidate' || github.ref == 'refs/heads/development/cp35-r2-install-candidate'
+        if: github.ref == 'refs/heads/development/cp21-25-research-engine' || github.ref == 'refs/heads/development/cp26-30-final-candidate' || github.ref == 'refs/heads/development/cp31-35-intelligence-engine' || github.ref == 'refs/heads/development/cp35-r1-candidate' || github.ref == 'refs/heads/development/cp35-r2-install-candidate' || github.ref == 'refs/heads/development/cp36-40-local-intelligence'
         run: |
           set -euo pipefail
           imageDir="$RUNNER_TEMP/lifelog-candidate/Dashboard"
@@ -81,7 +86,7 @@ jobs:
           /usr/bin/sips -g pixelWidth -g pixelHeight "$imageDir"/*.png
           (cd "$imageDir" && shasum -a 256 *.png > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
       - name: Package the tested candidate, not a release
-        if: github.ref == 'refs/heads/development/1.0-rc-candidate' || github.ref == 'refs/heads/development/cp15-core-integration' || github.ref == 'refs/heads/development/cp16-20-product-candidate' || github.ref == 'refs/heads/development/cp21-25-research-engine' || github.ref == 'refs/heads/development/cp26-30-final-candidate' || github.ref == 'refs/heads/development/cp31-35-intelligence-engine' || github.ref == 'refs/heads/development/cp35-r1-candidate' || github.ref == 'refs/heads/development/cp35-r2-install-candidate'
+        if: github.ref == 'refs/heads/development/1.0-rc-candidate' || github.ref == 'refs/heads/development/cp15-core-integration' || github.ref == 'refs/heads/development/cp16-20-product-candidate' || github.ref == 'refs/heads/development/cp21-25-research-engine' || github.ref == 'refs/heads/development/cp26-30-final-candidate' || github.ref == 'refs/heads/development/cp31-35-intelligence-engine' || github.ref == 'refs/heads/development/cp35-r1-candidate' || github.ref == 'refs/heads/development/cp35-r2-install-candidate' || github.ref == 'refs/heads/development/cp36-40-local-intelligence'
         run: |
           set -euo pipefail
           candidate="$RUNNER_TEMP/lifelog-candidate"
@@ -98,7 +103,7 @@ jobs:
             shasum -a 256 -c SHA256SUMS
           )
       - name: Build and mount the candidate disk image
-        if: github.ref == 'refs/heads/development/cp35-r2-install-candidate'
+        if: github.ref == 'refs/heads/development/cp35-r2-install-candidate' || github.ref == 'refs/heads/development/cp36-40-local-intelligence'
         run: bash ../Tools/package_candidate.sh "$RUNNER_TEMP/lifelog-candidate"
       - name: Run portable integration tests without downloading model weights
         run: |
@@ -110,7 +115,7 @@ jobs:
             exit 1
           fi
       - name: Retain candidate artifact for review
-        if: github.ref == 'refs/heads/development/1.0-rc-candidate' || github.ref == 'refs/heads/development/cp15-core-integration' || github.ref == 'refs/heads/development/cp16-20-product-candidate' || github.ref == 'refs/heads/development/cp21-25-research-engine' || github.ref == 'refs/heads/development/cp26-30-final-candidate' || github.ref == 'refs/heads/development/cp31-35-intelligence-engine' || github.ref == 'refs/heads/development/cp35-r1-candidate' || github.ref == 'refs/heads/development/cp35-r2-install-candidate'
+        if: github.ref == 'refs/heads/development/1.0-rc-candidate' || github.ref == 'refs/heads/development/cp15-core-integration' || github.ref == 'refs/heads/development/cp16-20-product-candidate' || github.ref == 'refs/heads/development/cp21-25-research-engine' || github.ref == 'refs/heads/development/cp26-30-final-candidate' || github.ref == 'refs/heads/development/cp31-35-intelligence-engine' || github.ref == 'refs/heads/development/cp35-r1-candidate' || github.ref == 'refs/heads/development/cp35-r2-install-candidate' || github.ref == 'refs/heads/development/cp36-40-local-intelligence'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: LifeLog-macOS-arm64-candidate

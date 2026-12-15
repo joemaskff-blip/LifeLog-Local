@@ -20,8 +20,12 @@ def encode(v):
     return json.dumps(v,ensure_ascii=False,sort_keys=True,separators=(',',':'))
 def digest(b):
     return hashlib.sha256(b).hexdigest()
-def schema(c):
-    c.executescript("""
+def schema(c,visibility=None):
+    # Install the producer and its fences in the same transaction. A new
+    # empty table must never create a fail-closed flash in open numeric views.
+    c.execute('BEGIN IMMEDIATE')
+    had_media=visibility.exists(c,'local_media') if visibility else False
+    for sql in """
     CREATE TABLE IF NOT EXISTS local_media(
         hash TEXT,kind TEXT,state TEXT,payload TEXT,attempt INTEGER,retry INTEGER,
         PRIMARY KEY(hash,kind));
@@ -29,7 +33,9 @@ def schema(c):
     CREATE INDEX IF NOT EXISTS local_media_lookup ON items(kind,at);
     CREATE TABLE IF NOT EXISTS journal_dirty(d INTEGER PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS journal_index(d INTEGER PRIMARY KEY,version INTEGER,signature TEXT);
-    """)
+    """.split(';'):
+        if sql.strip():c.execute(sql)
+    if visibility:visibility.ensure(c,new=() if had_media else ('local_media',))
     c.execute('INSERT OR IGNORE INTO journal_dirty SELECT d FROM journal_work')
     c.execute('DELETE FROM journal_work')
     # Mark neighboring days so a late close after midnight repairs yesterday.
@@ -87,7 +93,9 @@ def extract(c,home,api,engine):
             problem='timeout' if isinstance(e,subprocess.TimeoutExpired) else 'unavailable_or_invalid'
         state='failed';data={'problem':problem}
     with c:
-        c.execute('INSERT OR REPLACE INTO local_media VALUES(?,?,?,?,?,?)',(*key,state,encode(data),attempt,api.now()+attempt*300000))
+        c.execute("""INSERT INTO local_media VALUES(?,?,?,?,?,?)
+          ON CONFLICT(hash,kind) DO UPDATE SET state=excluded.state,payload=excluded.payload,
+                   attempt=excluded.attempt,retry=excluded.retry""",(*key,state,encode(data),attempt,api.now()+attempt*300000))
         c.execute('INSERT OR IGNORE INTO journal_dirty SELECT (at+28800000)/86400000 FROM items WHERE digest=? AND kind=?',key)
 
 def summary(c,home,api,day):
@@ -380,7 +388,7 @@ def run(c,home,api,args,engine=native):
         os.close(fd)
 
 def run_locked(c,home,api,args,engine,root):
-    schema(c)
+    schema(c,api.visibility_module())
     if not (root/'.initialized').exists():
         with c:c.execute("INSERT OR IGNORE INTO journal_dirty SELECT d FROM journal_index")
         save(root,'.initialized',b'v1')
