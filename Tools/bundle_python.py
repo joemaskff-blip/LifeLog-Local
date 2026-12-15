@@ -98,7 +98,8 @@ def sign_runtime(runtime):
         with path.open("rb") as handle:
             if handle.read(4) not in MACHO:
                 continue
-        subprocess.run(["/usr/bin/lipo", "-verify_arch", "arm64", path], check=True, timeout=30)
+        arches = subprocess.check_output(["/usr/bin/lipo", "-archs", path], text=True, timeout=30)
+        require("arm64" in arches.split(), "bundled runtime contains non-ARM64 code: " + str(path.relative_to(runtime)))
         subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", path], check=True, timeout=30)
         subprocess.run(["/usr/bin/codesign", "--verify", "--strict", path], check=True, timeout=30)
         signed.add(path.relative_to(runtime))
