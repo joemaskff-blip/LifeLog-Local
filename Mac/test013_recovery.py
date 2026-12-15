@@ -89,6 +89,28 @@ with api.database(home) as c:proc.run(c,home,api,argparse.Namespace(day=None,res
         self.assertEqual(proc.read_day(self.root,DAY), json.loads(self.old[1]))
         self.replay()
 
+    def test_process_death_after_both_renames_before_index_commit(self):
+        self.seed()
+        script = """
+from test060 import api,proc,Path
+import argparse,os,sys
+home=Path(sys.argv[1])
+real=os.replace
+def cut(src,dst,*a,**kw):
+    real(src,dst,*a,**kw)
+    if Path(dst) == home/'Daily'/'2026-12-14.md': os._exit(94)
+os.replace=cut
+with api.database(home) as c:proc.run(c,home,api,argparse.Namespace(day=None,restart=False,reserve_mib=0))
+"""
+        self.assertEqual(subprocess.run([sys.executable,'-B','-c',script,str(self.home)],timeout=10).returncode,94)
+        self.assertEqual(self.c.execute('SELECT count(*) FROM journal_work').fetchone()[0],1)
+        self.assertNotEqual(self.js.read_bytes(), self.old[1], 'fault must land after both live replacements')
+        self.assertEqual(self.c.execute('SELECT signature FROM journal_index').fetchone()[0],proc.digest(self.old[1]))
+        self.assertEqual(proc.read_day(self.root,DAY), json.loads(self.old[1]))
+        response=json.loads(subprocess.check_output([sys.executable,'-IB',api.__file__,'archive-read','--day',DAY,'--home',str(self.home)],timeout=10))
+        self.assertEqual(response['text'].encode(), self.old[0])
+        self.replay()
+
     def test_stage_fails_preserves_previous(self):
         self.seed()
         with patch.object(proc.os,'fsync',side_effect=OSError(errno.ENOSPC,'synthetic fsync failure')):

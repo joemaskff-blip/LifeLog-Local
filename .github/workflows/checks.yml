@@ -31,7 +31,7 @@ jobs:
       - run: zsh Start.command --build-only
       - run: build/LifeLog.app/Contents/MacOS/LifeLog --vault-smoke-test
   mac-current:
-    name: LifeLog 0.12 (Apple Silicon)
+    name: LifeLog current (Apple Silicon)
     runs-on: macos-26
     timeout-minutes: 20
     defaults:
@@ -49,11 +49,27 @@ jobs:
           test "$version" = "$(cat ../VERSION)"
       - name: Test disposable encrypted vault, backup and chat persistence
         run: LifeLog.app/Contents/MacOS/LifeLog --vault-smoke-test
-      - name: Test archives, memory and chat without downloading model weights
+      - name: Run portable integration tests without downloading model weights
+        run: bash ../Tools/check_local_acceptance.sh
+      - name: Package the tested candidate, not a release
+        if: github.ref == 'refs/heads/development/1.0-rc-candidate'
         run: |
-          /usr/bin/python3 -B -m unittest -v test060 test061 test080 test090 test110 \
-            test120.ChatTest.test_grounding test120.ChatTest.test_follow \
-            test120.ChatTest.test_history test120.ChatTest.test_intents \
-            test120.ChatTest.test_malformed test120.ChatTest.test_chinese_project \
-            test120.ChatTest.test_clipped test120.ChatTest.test_no_ocr \
-            test120.ChatTest.test_reference_followup
+          set -euo pipefail
+          candidate="$RUNNER_TEMP/lifelog-candidate"
+          mkdir -p "$candidate"
+          /usr/bin/codesign --verify --deep --strict LifeLog.app
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent LifeLog.app "$candidate/LifeLog-macOS-arm64-candidate.zip"
+          (
+            cd "$candidate"
+            shasum -a 256 LifeLog-macOS-arm64-candidate.zip > SHA256SUMS
+            shasum -a 256 -c SHA256SUMS
+            printf 'commit=%s\n' "$GITHUB_SHA" > BUILD-INFO.txt
+          )
+      - name: Retain candidate artifact for review
+        if: github.ref == 'refs/heads/development/1.0-rc-candidate'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: LifeLog-macOS-arm64-candidate
+          path: ${{ runner.temp }}/lifelog-candidate/
+          retention-days: 7
+          if-no-files-found: error

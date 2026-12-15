@@ -34,3 +34,6 @@ The public source passed the Swift smoke checks, 49 Python regression tests and 
 ## Long-cycle candidate branch
 
 The version and release commit at the top of this document describe the published app, not the development branch head. Resume from the verified head of `development/0.13-local-evidence` or the latest checksummed candidate archive. Start at [PROGRESS](dev/PROGRESS.md), review [known issues](dev/KNOWN-ISSUES.md), reproduce with `bash Tools/check_local_acceptance.sh`, and consult [the native checklist](dev/REAL-DEVICE-ACCEPTANCE.md). Do not ask for private source records or read a live vault.
+
+### CP03–CP10 source candidate
+Start with [RESUME](../RESUME.md) and [release audit](dev/RELEASE-AUDIT.md). The earlier CP02 CI is a baseline, not candidate evidence. Do not promote the candidate, expose real data to the fixture gateway, or turn on any cleanup.

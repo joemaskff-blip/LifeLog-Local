@@ -145,7 +145,7 @@ struct ArchiveView:View {
     if !reader.tip.isEmpty {Text(reader.tip).font(.caption)}
     if !reader.content.isEmpty {
       ScrollView {Text(verbatim:reader.content).textSelection(.enabled).font(.body).lineSpacing(5).frame(maxWidth:.infinity,alignment:.leading)}.frame(height:290)
-      Button("收起摘要"){reader.content="";reader.requested=false}
+      Button("收起摘要"){reader.close()}
     }
    }.onAppear{reader.date=log.date}
     .onChange(of:archive.revision){_,_ in
@@ -157,17 +157,30 @@ struct ArchiveView:View {
  @Published var content=""
  @Published var tip=""
  var requested=false
- @Published var date=Date(){didSet{content="";tip="";requested=false}}
+ @Published var date=Date(){didSet{readSequence += 1;content="";tip="";requested=false}}
+ private var readSequence=0
+ private struct CommittedDay:Decodable { let text:String, available:Bool }
  var folder:URL {Worker.liveStore.appendingPathComponent("Daily")}
  func show(){
    do {try Worker.checkStore();guard fm.fileExists(atPath:folder.path),NSWorkspace.shared.open(folder) else{throw VoiceFailure.missing};tip=""}
    catch {tip="暂时没有可打开的档案。"}
  }
+ func close(){readSequence += 1;content="";requested=false}
  func read(){
    requested=false
-   let day=dayKey(date)
-   do {try Worker.checkStore();content=try String(contentsOf:folder.appendingPathComponent(day+".md"),encoding:.utf8);tip=day}
-   catch {content="";tip="这一天尚无摘要。已入库记录会在下一轮整理。"}
+   let day=dayKey(date), vault=Worker.vaultID
+   readSequence += 1
+   let sequence=readSequence
+   DispatchQueue.global(qos:.utility).async {
+     let committed=try? JSONDecoder().decode(CommittedDay.self,from:Worker.call("archive-read",["--day",day]))
+     DispatchQueue.main.async {
+       guard self.readSequence==sequence, Worker.vaultID==vault else{return}
+       guard let committed,committed.available else {
+         self.content="";self.tip="这一天尚无可读取的已提交摘要。已入库记录会在下一轮整理。";return
+       }
+       self.content=committed.text;self.tip=day
+     }
+   }
  }
 }
 

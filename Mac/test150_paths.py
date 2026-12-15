@@ -95,6 +95,18 @@ class PathEvidence(unittest.TestCase):
         self.assertIn('非因果',out['blocks'][1]['label'])
         self.assertIn('缺少记录不等于未发生',out['blocks'][0]['text'])
 
+    def test_named_project_tracks_learning_note_without_claiming_cause(self):
+        article=self.item('learn-source',when=-120000,text='沙洲项目：本地学习材料')
+        note=self.item('learn-note',kind='note',when=20000,text='沙洲项目：学习笔记')
+        alien=self.item('same-topic',kind='note',when=50000,text='星河项目：学习材料')
+        result=self.path()['path_summary']
+        self.assertEqual([e['refs'] for e in result['edges']],[[article,note]])
+        self.assertEqual(result['projects'],
+                         [dict(anchor='沙洲',source_kinds=['article','note'],
+                               observed_days=['2026-12-14',DAY],refs=[article,note],
+                               basis='matching_name_in_observed_content',causal_relation='unknown')])
+        self.assertNotIn(alien,str(result))
+
     def test_unknown_and_conflicting_clocks_never_imply_order(self):
         a=self.item('dateA',when=-2000)
         i=self.item('dateI',kind='image',when=1000,precision='unknown',origin='文件修改时间',

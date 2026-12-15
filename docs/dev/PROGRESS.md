@@ -1,15 +1,16 @@
-# Development branch progress
+# CP03–CP10 candidate progress
 
-Intake: public main b8e761cfc70ac2b0e3ac57d94eefe4cc2b435965; published 0.12.0 at 83e7055; prior CP01 restored from a checksum-verified archive. The previous known installed user version is unverified and was not accessed. Current product version fields stay unchanged until a release gate is met.
+Remote intake: development/0.13-local-evidence at f00011e259eadd56d3d41aa9a1bc5df2f16f03fc, [GitHub checks](https://github.com/joemaskff-blip/LifeLog-Local/actions/runs/49483324073) green. Public main was not changed. Candidate branch name: development/1.0-rc-candidate. Tell candidate artifact/CI state from its exact head, not this source document or CP02. Local app not queried, installed version unknown.
 
-| Stage | Implementation added | Automated | GitHub / device status |
-| --- | --- | --- | --- |
-| 0.13 | Full recognized media text links, deterministic hypotheses, explicit unknown clocks, bounded versioned derived refresh; single-owner analysis and fault replay | Offline synthetic archive, recovery and preview tests | Exact branch CI and native engine behavior tracked separately |
-| 0.14 | Fixed hidden/excluded suggestions in nearby discovery; fixed synthetic quality benchmark | Exact literal/time/source/negative/correction/citation regression | True BGE model not tested here |
-| 0.15 | Bounded read-only two-day path query and UI entry; anchors and refs stored in view response, clock sync unknown | Cross-midnight, hidden item, unknown clock, no-write IPC and scan bound | New Swift view awaits compiled result and actual input coverage |
-| 0.16 | Single-feed historical context from standard JSON, H1/M15/M5/EMA20, later or equal observation timestamps excluded | Strict as-of, late quote revision, gap/conflict and separate feed fixtures | No MT5 adapter, order history stream, UI card or live account permission |
-| 0.17 | Standalone guard verifies committed archive links plus independent restore attestation before classifying any candidate; hard disables deletion | Positive and fail-closed synthetic proofs | Not wired to a trusted live sync or restore ledger; no real retention operations |
-| 0.18 | Reproducible 7/90/365-day synthetic worker benchmark, compatibility detach retries with ownership recheck | Benchmarks and compatibility fault mocks | Native vault restore, power/sleep, long-running regression and further optimization pending |
-| 1.0 | Not started; prerequisites not passed | None | No MCP server, external data feed, ChatGPT or Notion authorization |
+| Checkpoint | Cloud implementation & actual validation | Remaining / blocked from release |
+| --- | --- | --- |
+| CP03 | Commit-index-verified archive reader; injected death after both file renames; old JSON+Markdown links remain until database commit; replay, concurrent claims, disk full, damaged pairs | Native Swift UI and encrypted mount integration; external tools opening the two flat files must still use their own integrity check |
+| CP04 | Real pinned Chinese BGE ONNX on Linux, top-1 synonym, validated citations, rebuilt 9 identical vectors then indexed a 10th; staged rebuild keeps live index on failure | macOS native model not exercised; 1/3 semantic negatives yielded search results, chat cited none; larger held-out corpus and calibration |
+| CP05 | Named learning note, article, media and voice paths over two days; grounded project recap, unknown clocks and noncausal association; additional read-only-path regression | True multi-device clock offsets, wider real project history, actual native OCR/voice and on-device input quality |
+| CP06 | Read-only normalized order lifecycle + CSV deal reconciliation, initial/moved protection, partial/manual exits, rule evidence, R/EMA as applicable; strict pre-observation stream cut and separate outcome | Exporter and broker-independent real-time coverage not installed/tested; no live connection or order placement; income/risk is not inferred without coverage |
+| CP07 | Reject damaged restore, replay two independent disposable restores, read-only synthetic proof from pinned manifest and sealed evidence hashes | Production encrypted recovery verification and trusted sync/authenticated restore ledger integration; never grants cleanup permission |
+| CP08 | 7/90/365-day synthetic scale and 1,024/2,048 synthetic media workers, bounded reload, real concurrent replays and SIGSTOP/SIGCONT simulation | Real Mac steady power, native idle/sleep/wake, month-long hardware soak, larger cue-rich datasets |
+| CP09 | Local, explicit-only synthetic MCP stdio, hash-pinned projection, scope/expiry/revocation, allowlisted JSON/Markdown and audit; dev tool only | Production auth/vault adapter and real ChatGPT/Notion not configured. Not in app resources. Default off; no network listener. |
+| CP10 | Source candidate, SHA manifest, portable test matrix, independent scenario/security reviews, packaging route after cloud Mac tests | Must verify exact candidate CI and retrieve unsigned-for-distribution ad-hoc Mac artifact, then independent reviewer and separately authorized device verification. Do not merge or release. |
 
-Next work: verify the exact GitHub head's Mac jobs, fix real build failures, reproduce the post-rename/DB-commit fault in an isolated harness, then qualify native recognition/idle and the local scope/restore proof providers. Leave user vault, cloud sync and cleanup untouched.
+See [test report](TEST-REPORT.md), [release audit](RELEASE-AUDIT.md), [native acceptance](REAL-DEVICE-ACCEPTANCE.md) and [handoff](../AGENT-HANDOFF.md). User-data access, irreversible cleanup, live trading and platform login are outside the candidate.

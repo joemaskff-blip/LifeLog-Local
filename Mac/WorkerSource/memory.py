@@ -165,6 +165,72 @@ def index(home,parts,query,batch,reserve,available,candidates=None,guard=None):
     warning='本地模型或索引暂不可用，仍可按原词与时间搜索'
  return scores,len(known),warning
 
+def rebuild_step(home,parts,batch,reserve,available,guard=None,start=False):
+ """Stage verified vectors alongside the live cache. Promote in one transaction."""
+ path=home/'Memory-BGE1.sqlite3'
+ if not start and not path.is_file():return None
+ ready=0
+ try:
+    if path.is_symlink():raise ValueError('索引路径异常')
+    with contextlib.closing(sqlite3.connect(str(path),timeout=2)) as db:
+        db.execute('PRAGMA trusted_schema=OFF')
+        db.execute('PRAGMA temp_store=MEMORY')
+        stage=db.execute("SELECT 1 FROM sqlite_master WHERE name='rebuild_state'").fetchone()
+        marker=db.execute('SELECT model FROM rebuild_state WHERE id=1').fetchone() if stage else None
+        if not start and not marker:return None
+        if available(home)<(max(256,reserve)+8)*1048576:
+            return '可用空间不足，保留现有索引，暂停重建'
+        # This application uses a pinned model. Detect local artifact replacement
+        # during a staged rebuild without re-hashing model weights on every batch.
+        model=hashlib.sha256(str([(p.stat().st_size,p.stat().st_mtime_ns)
+            for p in (MODEL/'Embed',MODEL/'vocab.txt',MODEL/'model.onnx')]).encode()).hexdigest()
+        with db:
+            db.execute('CREATE TABLE IF NOT EXISTS rebuild_state(id INTEGER PRIMARY KEY CHECK(id=1),model TEXT NOT NULL)')
+            db.execute('CREATE TABLE IF NOT EXISTS rebuild_vectors(k BLOB PRIMARY KEY,v BLOB NOT NULL) WITHOUT ROWID')
+            db.execute('CREATE TABLE IF NOT EXISTS vectors(k BLOB PRIMARY KEY,v BLOB NOT NULL) WITHOUT ROWID')
+            db.execute('BEGIN IMMEDIATE')
+            current=db.execute('SELECT model FROM rebuild_state WHERE id=1').fetchone()
+            if not current or current[0].partition(':')[0]!=model:
+                generation=model+':'+os.urandom(8).hex()
+                db.execute('DELETE FROM rebuild_vectors')
+                db.execute('INSERT OR REPLACE INTO rebuild_state VALUES (1,?)',(generation,))
+            else:generation=current[0]
+            known={k for k, in db.execute('SELECT k FROM rebuild_vectors WHERE length(v)=2048') if k in parts}
+        todo=[k for k in parts if k not in known][:batch]
+        # A resumed idle job checkpoints a small batch before yielding.
+        for pos in range(0,len(todo),6 if guard else max(1,batch)):
+            chunk=todo[pos:pos+(6 if guard else batch)]
+            if guard:guard()
+            data=embed([parts[k] for k in chunk])
+            if len(data)!=len(chunk) or any(len(v)!=SIZE or
+                    not all(math.isfinite(x) for x in vector(v)) or
+                    sum(x*x for x in vector(v))<1e-12 for v in data):
+                raise ValueError('重建得到无效向量')
+            with db:
+                db.execute('BEGIN IMMEDIATE')
+                if db.execute('SELECT model FROM rebuild_state WHERE id=1').fetchone()!=(generation,):
+                    return '重建状态已变更，保留当前索引'
+                db.executemany('INSERT OR REPLACE INTO rebuild_vectors VALUES (?,?)',zip(chunk,data))
+        # Preserve lexically usable old data if fresh embeddings were interrupted.
+        # The temp table restricts publication to the current (non-excluded) keys.
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            if db.execute('SELECT model FROM rebuild_state WHERE id=1').fetchone()!=(generation,):
+                return '重建状态已变更，保留当前索引'
+            db.execute('CREATE TEMP TABLE rebuilt_wanted(k BLOB PRIMARY KEY) WITHOUT ROWID')
+            db.executemany('INSERT INTO rebuilt_wanted VALUES (?)',((k,) for k in parts))
+            ready=db.execute('SELECT count(*) FROM rebuilt_wanted JOIN rebuild_vectors USING(k) WHERE length(v)=2048').fetchone()[0]
+            if ready==len(parts):
+                db.execute('DELETE FROM vectors')
+                db.execute('INSERT INTO vectors SELECT k,v FROM rebuilt_wanted JOIN rebuild_vectors USING(k)')
+                db.execute('DELETE FROM rebuild_vectors')
+                db.execute('DELETE FROM rebuild_state')
+                return '索引重建完成'
+        return f'正在重建 {ready}/{len(parts)} 段，继续使用现有索引'
+ except (sqlite3.Error,subprocess.SubprocessError,OSError,ValueError):
+    return '索引重建暂不可用，保留现有索引，恢复后可继续'
+
+
 def visual(con,entries):
  if not con.execute("select 1 from sqlite_master where name='local_media'").fetchone():return
  labels={'cat':'猫','dog':'狗','beach':'海滩','sea':'海','mountain':'山','food':'食物','car':'汽车','flower':'花','sky':'天空','tree':'树','animal':'动物','building':'建筑','person':'人','screenshot':'截图','bird':'鸟','water':'水','forest':'森林','sunset':'日落'}
@@ -217,13 +283,11 @@ def run(con,home,api,args,request):
     if start and not start<=when.date()<end:continue
     if not hours[0]<=when.hour<hours[1]:continue
     records.append((e,units))
- if request.get('mode')=='rebuild':
-    if api.available(home)<(max(256,args.reserve_mib)+8)*1048576 or not (MODEL/'Embed').is_file():raise ValueError('模型或可用空间不足，保留现有索引')
-    path=home/'Memory-BGE1.sqlite3'
-    if path.is_file() and not path.is_symlink():
-        with contextlib.closing(sqlite3.connect(str(path))) as db:
-            with db:db.execute('DELETE FROM vectors')
- batch=24 if args.auto else {'status':0,'update':48,'rebuild':48}.get(request.get('mode'),12)
+ mode=request.get('mode')
+ batch=24 if args.auto else {'status':0,'update':48,'rebuild':48}.get(mode,12)
+ rebuilding=rebuild_step(home,parts,batch,args.reserve_mib,api.available,
+                         getattr(args,'guard',None),mode=='rebuild') if args.auto or mode in ('update','rebuild') else None
+ if rebuilding is not None:batch=0
  scores,ready,warning=index(home,parts,'' if literal else q,batch,args.reserve_mib,api.available,{k for _,units in records for k,_ in units},getattr(args,'guard',None))
  hits=[];terms=[w for w in q.split() if w!='+'];grams={q[i:i+2] for i in range(len(q)-1)}
  for e,units in records:
@@ -259,4 +323,4 @@ def run(con,home,api,args,request):
  hits=list(unique.values())
  offset=max(0,int(request.get('offset',0)))
  return dict(ready=ready,total=len(parts),blank=blank,count=len(hits),filters=filters,term=q,
-             warning=warning,rows=[r for _,r in hits[offset:offset+30]])
+             warning=rebuilding or warning,rows=[r for _,r in hits[offset:offset+30]])

@@ -13,8 +13,8 @@ ANCHORS_PER_EVENT = 4
 EDGE_LIMIT = 24
 GAP_MS = 6 * 3600000
 CATEGORIES = {'web':'article','article':'article','share':'article',
-              'image':'image','voice':'voice'}
-SUCCESSORS = {('article','image'),('image','voice')}
+              'image':'image','voice':'voice','note':'note'}
+SUCCESSORS = {('article','image'),('image','voice'),('article','note'),('image','note'),('voice','note')}
 GENERIC = {'工作','学习','生活','研究','投资','交易','人工智能','新闻','计划','任务',
            '截图','录音','网页','开发','其他','未命名','一个','这个','那个','项目',
            '本次','本项目','当前','相关','这里','已有','之前'}
@@ -147,6 +147,17 @@ def run(c,home,api,day,extract,content):
         for begin in starts[(edge['anchor'],middle)]:
             certainty='ordered' if edge['relation']==begin['relation']=='ordered' else 'related'
             chains.append(dict(anchor=edge['anchor'],relation=certainty,refs=[begin['refs'][0],middle,last]))
+    projects=[]
+    for anchor, by_kind in sorted(groups.items()):
+        members=sorted({item['id']:item for group in by_kind.values() for item in group}.values(),
+                       key=lambda item:(item['at'],item['id']))
+        if len(by_kind)<2 or not any(item['day']==day for item in members):
+            continue
+        projects.append(dict(anchor=anchor,source_kinds=sorted(by_kind),
+                             observed_days=sorted({item['day'] for item in members}),
+                             refs=[item['id'] for item in members[-EDGE_LIMIT:]],
+                             basis='matching_name_in_observed_content', causal_relation='unknown'))
+    projects=projects[:EDGE_LIMIT]
     blocks=[]
     for edge in ranked:
         nodes=[evidence[ident] for ident in edge['refs']]
@@ -170,4 +181,4 @@ def run(c,home,api,day,extract,content):
                 model=False,free=api.available(home)//1048576,
                 path_summary=dict(window=list(days),scanned=source_rows,truncated=truncated,
                                   order_basis='recorded_device_time',cross_device_clock_sync='unknown',
-                                  edges=ranked,chains=chains))
+                                  edges=ranked,chains=chains,projects=projects))

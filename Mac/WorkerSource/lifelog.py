@@ -634,8 +634,12 @@ def ingest(con,home,inbox,recheck=False,limit=300,automatic=False,reserve_mib=0,
 
 def maclog(con,data):
     if not isinstance(data,list):raise ValueError("队列批次格式错误")
+    if not data:return 0
     added=0
     with con:
+        # Reserve the writer before the first duplicate check. Two workers
+        # replaying an outbox batch must not both observe the same ID missing.
+        if not con.in_transaction:con.execute("BEGIN IMMEDIATE")
         for e in data:
             if e['kind'] not in ["open","close","gap","note","web","article"]:raise ValueError("未知 Mac 动作")
             ident=str(uuid.UUID(e["id"])); t=int(e["at"])
@@ -1218,6 +1222,13 @@ def run(args):
     home=Path(args.home).expanduser().resolve()
     inbox=Path(args.inbox).expanduser().resolve() if args.inbox else None
     if inbox and (nested(home,inbox) or nested(inbox,home)):raise ValueError("数据库和收件目录不能相互包含")
+    if args.cmd=="archive-read":
+        if os.path.lexists(home/"INCOMPLETE"):raise ValueError("资料库恢复未完成")
+        spec=importlib.util.spec_from_file_location("_daily",Path(__file__).with_name("analysis.py"))
+        module=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        pair=module.read_pair(home/"Daily",args.day)
+        return dict(text=pair[0].decode('utf-8') if pair else '',available=pair is not None)
     request=None
     if args.cmd=="memory":
         request={} if args.auto or args.item else json.load(sys.stdin)
@@ -1315,7 +1326,7 @@ def run(args):
 def main():
     os.umask(0o077)
     p=argparse.ArgumentParser()
-    p.add_argument("cmd",choices=["memory","center","analyze","hold-batches","retry-held","vault-open","vault-create","vault-lock","seal","unseal","decide","drain","scan","list","daily","log","backup","ocr-control","ocr-run","mt5-import","mt5-day","audit","receipts","restore"])
+    p.add_argument("cmd",choices=["memory","center","analyze","archive-read","hold-batches","retry-held","vault-open","vault-create","vault-lock","seal","unseal","decide","drain","scan","list","daily","log","backup","ocr-control","ocr-run","mt5-import","mt5-day","audit","receipts","restore"])
     p.add_argument("--home",required=True)
     p.add_argument("--vault-id")
     p.add_argument("--item")

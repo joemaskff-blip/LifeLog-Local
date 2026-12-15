@@ -1,5 +1,5 @@
 """Local, deterministic journal. Input text is untrusted evidence, never commands."""
-import datetime as dt, fcntl, hashlib, json, os, re, sqlite3, stat, subprocess, tempfile, time
+import contextlib, datetime as dt, fcntl, hashlib, json, os, re, sqlite3, stat, subprocess, tempfile, time
 from pathlib import Path
 from collections import Counter, defaultdict
 
@@ -259,40 +259,68 @@ def build(c,home,api,root,d):
     signature=digest(raw)
     publish_day(c,api,root,d,day,md,raw,signature)
 
-def read_day(root,day):
-    """Do not analyze a torn pair. While publishing, retain the last readable JSON."""
-    if root.is_symlink() or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}',day):return {}
-    md=root/(day+'.md')
-    if md.is_symlink() or not md.is_file():return {}
+def day_paths(root,day):
+    return root/(day+'.md'),root/(day+'.json'),root/('.'+day+'.md.publish'),root/('.'+day+'.publish')
+
+def bounded_bytes(path):
     try:
-        with md.open('rb') as stream:
-            h=hashlib.sha256()
-            for chunk in iter(lambda:stream.read(1<<16),b''):h.update(chunk)
-    except OSError:return {}
-    for path in (root/(day+'.json'),root/('.'+day+'.publish')):
-        doc=read_json(path)
-        if doc.get('date')==day and doc.get('markdown_sha256')==h.hexdigest():return doc
-    return {}
+        if path.is_symlink() or not path.is_file():return None
+        with path.open('rb') as stream:raw=stream.read((64<<20)+1)
+        return raw if len(raw)<=64<<20 else None
+    except OSError:return None
+
+def committed_pair(root,day,signature):
+    """Choose matching bytes and their source paths, not just a plausible JSON."""
+    m,j,old_m,old_j=day_paths(root,day)
+    for jp in (j,old_j):
+        raw=bounded_bytes(jp)
+        if raw is None or digest(raw)!=signature:continue
+        try:doc=json.loads(raw)
+        except ValueError:continue
+        if not isinstance(doc,dict) or doc.get('date')!=day:continue
+        for mp in (m,old_m):
+            md=bounded_bytes(mp)
+            if md is not None and digest(md)==doc.get('markdown_sha256'):return md,doc,mp,jp
+    return None
+
+def day_number(day):
+    return (dt.date.fromisoformat(day)-dt.date(1970,1,1)).days
+
+def read_pair(root,day,con=None):
+    """The committed journal_index is authoritative across both renames."""
+    if root.is_symlink() or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}',day):return None
+    try:
+        d=day_number(day)
+        if con is None:
+            db=root.parent/'LifeLog.sqlite3'
+            if db.is_symlink() or not db.is_file() or os.path.lexists(root.parent/'INCOMPLETE'):return None
+            with contextlib.closing(sqlite3.connect(db.absolute().as_uri()+'?mode=ro',uri=True,timeout=1)) as reader:
+                reader.execute('PRAGMA query_only=ON')
+                return read_pair(root,day,reader)
+        # A commit may have advanced and removed backups during a concurrent
+        # read. Retry once with the current signature, never expose a torn pair.
+        for _ in range(2):
+            row=con.execute('SELECT signature FROM journal_index WHERE d=?',(d,)).fetchone()
+            if row is None:return None
+            pair=committed_pair(root,day,row[0])
+            if pair:return pair[:2]
+    except (OSError,sqlite3.Error,ValueError):pass
+    return None
+
+def read_day(root,day):
+    pair=read_pair(root,day)
+    return pair[1] if pair else {}
 
 def publish_day(c,api,root,d,day,md,raw,signature):
-    # Stage both before touching either live path. JSON goes first: Swift reads
-    # Markdown directly. A previous JSON hardlink keeps the last pair accessible
-    # even if the worker is killed between renames; journal_work forces a replay.
-    m,j,bak=root/(day+'.md'),root/(day+'.json'),root/('.'+day+'.publish')
+    m,j,old_m,old_j=day_paths(root,day)
     staged={p:root/('.'+p.name+'.pending') for p in (m,j)}
     with c:
         c.execute('BEGIN IMMEDIATE')
-        if any(p.is_symlink() or (p.exists() and not p.is_file()) for p in (m,j,bak,*staged.values())):
+        if any(p.is_symlink() or (p.exists() and not p.is_file()) for p in (m,j,old_m,old_j,*staged.values())):
             raise ValueError('档案路径异常')
-        # Reserved derived-file names; never walk or recursively remove a directory.
         for tmp in staged.values():tmp.unlink(missing_ok=True)
-        if bak.exists():
-            row=c.execute('SELECT signature FROM journal_index WHERE d=?',(d,)).fetchone()
-            if (row and digest(bak.read_bytes())==row[0] and m.exists()
-                    and read_json(bak).get('markdown_sha256')==digest(m.read_bytes())
-                    and (not j.exists() or digest(j.read_bytes())!=row[0])):
-                os.replace(bak,j)
-            else:bak.unlink()
+        row=c.execute('SELECT signature FROM journal_index WHERE d=?',(d,)).fetchone()
+        previous=committed_pair(root,day,row[0]) if row else None
         changes=[(p,buf) for p,buf in [(j,raw),(m,md)] if not p.exists() or p.read_bytes()!=buf]
         if changes:
             try:
@@ -300,22 +328,33 @@ def publish_day(c,api,root,d,day,md,raw,signature):
                     fd=os.open(staged[p],os.O_CREAT|os.O_WRONLY|os.O_EXCL,0o600)
                     with os.fdopen(fd,'wb') as stream:
                         stream.write(buf);stream.flush();os.fsync(stream.fileno())
-                had_json=j.exists()
-                if changes[0][0]==j and had_json:
-                    os.link(j,bak,follow_symlinks=False)
+                # Pin both sides of the committed pair, even if this process
+                # dies after the second rename and before the database commit.
+                if previous:
+                    for src,bak in ((previous[2],old_m),(previous[3],old_j)):
+                        if src!=bak:
+                            bak.unlink(missing_ok=True)
+                            os.link(src,bak,follow_symlinks=False)
                     api.sync_dir(root)
+                published=[]
                 try:
-                    for p,_ in changes:os.replace(staged[p],p)
+                    for p,_ in changes:
+                        os.replace(staged[p],p)
+                        published.append(p)
                 except BaseException:
-                    if bak.exists():os.replace(bak,j)
-                    elif not had_json and j.exists():j.unlink()
+                    for p,bak in ((j,old_j),(m,old_m)):
+                        if p in published:
+                            if previous:os.replace(bak,p)
+                            else:p.unlink(missing_ok=True)
                     raise
                 api.sync_dir(root)
             finally:
                 for tmp in staged.values():tmp.unlink(missing_ok=True)
         c.execute('INSERT OR REPLACE INTO journal_index VALUES(?,?,?)',(d,VERSION,signature))
-        if bak.exists():bak.unlink()
-
+    # Only retire the previous files once the SQLite commit succeeded. A
+    # failure while deleting a backup is harmless and retried on later work.
+    for bak in (old_m,old_j):
+        with contextlib.suppress(OSError):bak.unlink(missing_ok=True)
 
 def run(c,home,api,args,engine=native):
     if api.available(home)<(max(256,args.reserve_mib)<<20):raise ValueError('空间不足，已暂停本地整理')
