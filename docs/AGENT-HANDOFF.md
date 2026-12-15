@@ -22,7 +22,7 @@ Verify the three assets with shasum -a 256 -c SHA256SUMS. Use an Apple Silicon M
     LifeLog.app/Contents/MacOS/LifeLog --vault-smoke-test
     LifeLog.app/Contents/MacOS/LifeLog --render-samples
 
-The public source passed the Swift smoke checks, 49 Python regression tests and the synthetic local model test on a development Mac. The legacy CI workflow does not verify the 0.12 app. Fresh-machine model downloads, live Dia permissions, device imports, extended idle runs and long-term power use need independent testing.
+The public source passed the Swift smoke checks, 49 Python regression tests and the synthetic local model test on a development Mac. On main, Source checks runs the compatibility build on macOS 15 and the current Mac app on macOS 26. The latter checks the bundle version, Swift smoke tests, disposable encrypted vault and a subset of Python regressions without downloading model weights. Run the full 49 tests locally with both models installed. Fresh-machine model downloads, live Dia permissions, device imports, extended idle runs and long-term power use need independent testing.
 
 ## Code map
 

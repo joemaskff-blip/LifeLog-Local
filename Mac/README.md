@@ -20,7 +20,7 @@ From the repository root, run `bash Mac/Start.command --build-only`. Launch with
 
 ## Developer handoff
 
-The source of truth for 0.12 is Mac/Source/Sources (SwiftUI), Mac/WorkerSource (offline Python, HTML and Dia script), Info.plist and Assets. Edit those files, then run Start.command to refresh the disposable app bundle. Root Core, Sources and Tests support the 0.5 compatibility build. Root CI uses the legacy macOS 15 runner and does not certify the new app.
+The source of truth for 0.12 is Mac/Source/Sources (SwiftUI), Mac/WorkerSource (offline Python, HTML and Dia script), Info.plist and Assets. Edit those files, then run Start.command to refresh the disposable app bundle. Root Core, Sources and Tests support the 0.5 compatibility build. On main, Source checks runs the compatibility build on macOS 15 and the current Mac app on macOS 26. The latter checks the bundle version, Swift smoke tests, disposable encrypted vault and a subset of Python regressions without downloading model weights. Run the full 49 tests locally with both models installed.
 
 With the local models installed, run from Mac after building:
 

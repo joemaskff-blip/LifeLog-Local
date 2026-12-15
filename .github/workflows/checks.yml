@@ -28,3 +28,30 @@ jobs:
           persist-credentials: false
       - run: zsh Start.command --build-only
       - run: build/LifeLog.app/Contents/MacOS/LifeLog --vault-smoke-test
+  mac-current:
+    name: LifeLog 0.12 (Apple Silicon)
+    runs-on: macos-26
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: Mac
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build, verify signature and run the Swift smoke tests
+        run: |
+          bash Start.command --build-only
+          version=$(plutil -extract CFBundleShortVersionString raw LifeLog.app/Contents/Info.plist)
+          echo "Built LifeLog $version on $(sw_vers -productVersion) $(uname -m)"
+          test "$version" = "$(cat ../VERSION)"
+      - name: Test disposable encrypted vault, backup and chat persistence
+        run: LifeLog.app/Contents/MacOS/LifeLog --vault-smoke-test
+      - name: Test archives, memory and chat without downloading model weights
+        run: |
+          /usr/bin/python3 -B -m unittest -v test060 test061 test080 test090 test110 \
+            test120.ChatTest.test_grounding test120.ChatTest.test_follow \
+            test120.ChatTest.test_history test120.ChatTest.test_intents \
+            test120.ChatTest.test_malformed test120.ChatTest.test_chinese_project \
+            test120.ChatTest.test_clipped test120.ChatTest.test_no_ocr \
+            test120.ChatTest.test_reference_followup
