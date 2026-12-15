@@ -1,7 +1,6 @@
 """R2: exercise the real fd operations in disposable directories only."""
 import os
 import plistlib
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -179,7 +178,12 @@ class NativeIntegrity(unittest.TestCase):
             contents = app / "Contents"
             (contents / "MacOS").mkdir(parents=True)
             (contents / "Resources").mkdir()
-            shutil.copy2("/usr/bin/true", contents / "MacOS/LifeLog")
+            # Make fresh code; copying Apple system metadata also copies
+            # restricted file flags, which a non-root CI runner cannot set.
+            stub = Path(lab) / "fixture.c"
+            stub.write_text("int main(void) { return 0; }\n")
+            subprocess.run(["/usr/bin/cc", str(stub), "-o", str(contents / "MacOS/LifeLog")],
+                           check=True, timeout=45)
             (contents / "Info.plist").write_bytes(plistlib.dumps(dict(
                 CFBundleIdentifier=inv.BUNDLE, CFBundleName="LifeLog", CFBundleExecutable="LifeLog",
                 CFBundlePackageType="APPL", CFBundleShortVersionString="0.10.0", CFBundleVersion="10")))
