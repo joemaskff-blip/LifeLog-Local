@@ -1,94 +1,42 @@
 # LifeLog Local 0.12.0
 
-[Current Mac source, installation and handoff](Mac/README.md) · [简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md) · **[Download for Mac](https://github.com/joemaskff-blip/LifeLog-Local/releases/download/v0.12.0/LifeLog-0.12.0-macOS-arm64.zip)** · [Release notes](https://github.com/joemaskff-blip/LifeLog-Local/releases/tag/v0.12.0) · [Agent handoff](docs/AGENT-HANDOFF.md)
 
-On Apple Silicon with macOS 26+, run `bash Mac/Start.command`. This release adds local Qwen chat with source citations, BGE search, editable memory, daily/weekly/monthly insights and opt-in Dia article capture. See the linked instructions for model setup. Back up and lock your vault before changing versions.
+LifeLog brings Mac activity, iPhone notes, recordings, screenshots and saved articles into an encrypted timeline on your Mac. Ask a question in Chinese, then open the cited records to check the answer.
 
-## Legacy 0.5 demo and compatibility build
+**Apple Silicon · macOS 26+ · Simplified Chinese interface**
 
-The documentation below describes the original 0.5 interface and older macOS build. On Apple Silicon with macOS 26+, the root launcher selects 0.12.0.
+## Ask about a project
 
-![LifeLog Local — A private timeline for macOS](docs/images/cover.svg)
+Try `星河项目` to find a project by name. In this example, a note describes a planned search test and an article describes offline retrieval. Click either numbered card to see the original. Follow up with `第一条的原文` to revisit the first source.
 
-<p align="center">
-  <a href="README.zh-CN.md"><strong>简体中文</strong></a> ·
-  <a href="#try-the-demo">Offline demo</a> ·
-  <a href="#build-the-mac-app">Build on Mac</a> ·
-  <a href="FORMAT.md">File formats</a> ·
-  <a href="CONTRIBUTING.md">Contribute</a>
-</p>
+![LifeLog chat in light mode showing a project note and an article with two numbered source cards](docs/images/assistant-0.12.0.png)
 
-**LifeLog Local** brings Mac app activity, quick notes and files you save from iPhone into one searchable timeline. It runs on your Mac without an account, a server or an AI subscription.
+*Both screenshots use synthetic records. Here LifeLog shows search excerpts because it could not verify a model summary.*
 
-把 Mac 上写的随记和 iPhone 上保存的内容放到同一条时间线。日常记录可离线使用。[查看中文介绍与安装说明 →](README.zh-CN.md)
+## Find connections across days
 
-**New in 0.5** · Write a note at the bottom and press Return to save it to today. Press ⌘N to focus the composer and ⌘F to search. Notes sit on the right, device events on the left. Collapse the sidebar for a quieter view. The Mac app follows your appearance and Reduce Transparency settings.
+Open **记忆与洞察** to see which topics recur and how many days and sources they span. Expand a group to inspect the evidence. You can correct, hide or exclude a derived memory while keeping the original record.
 
-![LifeLog Local in light mode showing Mac notes and iPhone events in chronological context](docs/images/timeline.png)
+![Memory and insights in dark mode grouping plans, a project spanning two days and development topics](docs/images/knowledge-0.12.0.png)
 
-*SwiftUI dashboard with 18 simulated events. The interface and daily reports are in Simplified Chinese. 0.5.0 source preview · [macOS 13+](#build-the-mac-app) · [Build checks](https://github.com/joemaskff-blip/LifeLog-Local/actions/workflows/checks.yml) · [MIT](LICENSE)*
-
-## Find something you saved
-
-You saved an article on your phone in the morning and made a quick note on your Mac that afternoon. Which app was it in? Open **搜索记录** in the sidebar and search for `阅读` (“reading”) to bring the original share, the note and two app events together. The sidebar keeps the full day's totals.
-
-![Dark mode search for 阅读 showing four matching notes, shares and app events](docs/images/search.png)
-
-| What you can do | How it works |
+| Feature | What you can do |
 | --- | --- |
-| Reconstruct a day | Opt into foreground app tracking. LifeLog pairs open and close events and counts overlapping intervals once. Unpaired events remain visible. |
-| Review incoming files | Choose a dedicated folder for iPhone files. Review shares and media before archiving. Run Apple Vision locally on individual images when needed. |
-| Take your data with you | Export the whole day as searchable HTML, Markdown, JSONL and original files. Keep an encrypted backup and test recovery in a fresh directory. |
+| Local chat | Search first, then let Qwen select excerpts checked against the evidence. Save, archive and resume conversations. |
+| Search | Combine keywords and BGE similarity with date ranges and source filters. Search OCR, speech transcripts and Apple Vision labels. |
+| Reviews | Compare daily, weekly and monthly activity. Check possible unfinished plans against the original notes. Foreground time is an estimate. |
+| Capture and storage | Import iPhone files through a folder you choose. Enable Dia article capture for selected HTTPS hosts. Monitor background jobs and preview storage cleanup. |
 
-## Try the demo
+## Install
 
-**[Download the source ZIP](https://github.com/joemaskff-blip/LifeLog-Local/archive/refs/heads/main.zip)**, unzip it and open `docs/demo.html` in a browser. No install is needed for the offline report. Search for `五分钟 位置` to find one note from 15:10. Clear the search to see all 18 entries.
+1. Install Apple Command Line Tools with `xcode-select --install` if needed. Back up your existing vault, then quit and lock the previous version.
+2. Unzip the [Mac installer](https://github.com/joemaskff-blip/LifeLog-Local/releases/download/v0.12.0/LifeLog-0.12.0-macOS-arm64.zip) and run `Install.command`. It installs under `~/Applications/LifeLog-0.12.0/`. The app is ad hoc signed and not notarized by Apple. If macOS blocks it, follow the [source build instructions](Mac/README.md).
+3. For semantic search and AI summaries, run `install-bge.command` and `install-qwen.command` from the extracted folder. Skip models already installed. The scripts download weights over the network. Inference runs locally.
 
-The example includes one unmatched event. Maps opened at 18:24, but no close event arrived. LifeLog leaves that interval out of the duration estimate.
+**Privacy.** Your chosen iCloud folder may sync files between devices. Pause Dia capture before private browsing. Sensitive-page filters can miss content. Hiding a memory affects future retrieval. Existing conversations and backups keep their earlier contents.
 
-<details>
-<summary>Reproduce the demo and check duplicate handling with Python 3.9+</summary>
+## For developers and agents
 
-Run from the project root. The generated HTML includes Mac and phone events. The commands import just the ten phone files into a separate temporary plaintext database.
+Start with the **[agent handoff](docs/AGENT-HANDOFF.md)** or [download it from the release](https://github.com/joemaskff-blip/LifeLog-Local/releases/download/v0.12.0/AGENT-HANDOFF.md). The current app lives in [Mac/](Mac/). Build with `bash Mac/Start.command --build-only` from the repository root. The [development guide](Mac/README.md) covers the 49 regression tests and synthetic smoke tests.
 
-```sh
-DEMO="$(python3 -B Tests/make_demo.py)"
-STORE="$(mktemp -d)"
-python3 -I -B Core/lifelog.py scan --home "$STORE" --inbox "$DEMO/Phone"
-python3 -I -B Core/lifelog.py scan --home "$STORE" --inbox "$DEMO/Phone"
-python3 -I -B Core/lifelog.py audit --home "$STORE"
-python3 -I -B Core/lifelog.py daily --home "$STORE" --day 2025-01-15
-```
-
-Expect ten new events on the first scan and zero on replay. The last command prints the directory containing the offline HTML report, Markdown, JSONL, sessions and copies of referenced files.
-
-</details>
-
-## Build the Mac app
-
-Use macOS 13 or later, Apple Command Line Tools with Swift 5.9 or newer, and a working `/usr/bin/python3` 3.9+ with SQLite 3.24 or newer. No pip packages are required. To use phone events, configure your own [file-producing shortcuts](FORMAT.md).
-
-```sh
-zsh Start.command --diagnose
-zsh Start.command --build-only
-open build/LifeLog.app
-```
-
-The script runs tests, builds and ad-hoc signs a local app, then checks it in an isolated temporary directory. It is not a notarized distribution. Review the code before building. Do not disable system protections. To remove it, quit from the menu bar and remove the build directory. Data is kept separately.
-
-## First run and upgrades
-
-Create a passphrase with at least 12 characters and keep it safe. There is no password recovery. The Mac app stores records inside an AES-256 encrypted, growing APFS disk image under `~/Library/Application Support/LifeLog Local Vault/` with a 32 GiB capacity. **Upgrading from 0.2.0 creates a fresh vault.** Your older plaintext directory at `~/Library/Application Support/LifeLog Local/` remains unchanged. Back it up separately.
-
-1. Choose a dedicated inbox under **收件箱**. The app reads the top level and leaves originals in place. New images, audio, shares and notifications go to review by default. Review rules can miss secrets. Use synthetic events first.
-2. Open **采集设置** to enable foreground app tracking and on-demand Apple Vision OCR separately. Exclusions affect Mac tracking only. The app estimates foreground time from paired events and shows dates in UTC+8. Audio transcription has no active engine. Trade history uses a normalized [offline CSV](FORMAT.md) only.
-3. Pause collection or retry quarantined batches from the app. Audit stored copies by digest and recheck the inbox to repair from matching originals. Media checks cannot establish that every frame will decode. An abrupt exit can lose events still in memory.
-4. Open **资料库** to run the isolated self-check, create an encrypted backup and copy it to a separate secure drive. Restore only trusted snapshots to a new directory. Check the restored data before relying on a backup.
-
-## Privacy boundaries
-
-Use the menu bar command **退出并锁定 LifeLog Local** and verify that the volume detaches. Closing a window, sleep or a forced quit can leave the vault accessible. Inbox originals, preferences such as folder paths, and files copied out of the volume remain outside its protection. Cloud folders may sync independently. Exports include the entire selected day even while search filters are active.
-
-The CLI example above uses a **plaintext** temporary store. Add `--review-media` to `scan` to enable the extra intake review. Never point sample commands at a real vault. Real-device sync delays, sleep, permissions and sustained resource use still need manual testing.
-
-[MIT license](LICENSE)
+[Source ZIP](https://github.com/joemaskff-blip/LifeLog-Local/releases/download/v0.12.0/LifeLog-0.12.0-Source.zip) · [SHA-256 checksums](https://github.com/joemaskff-blip/LifeLog-Local/releases/download/v0.12.0/SHA256SUMS) · [Historical guide and offline demo](docs/history/0.5.en.md) · [MIT license](LICENSE)

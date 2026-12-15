@@ -1,89 +1,42 @@
 # LifeLog Local 0.12.0
 
-[最新源码、模型安装、验证和开发交接](Mac/README.md)
+[English](README.md) · **[下载 Mac 安装包](https://github.com/joemaskff-blip/LifeLog-Local/releases/download/v0.12.0/LifeLog-0.12.0-macOS-arm64.zip)** · [发布说明](https://github.com/joemaskff-blip/LifeLog-Local/releases/tag/v0.12.0) · [Agent 交接入口](docs/AGENT-HANDOFF.md)
 
-Apple 芯片、macOS 26 及以上可运行 `bash Mac/Start.command`。新增本地 AI 对话、可点击引用、长期记忆、语义搜索、日周月洞察与可选 Dia 正文。请先备份并退出锁定旧版。模型安装见上方链接。
+LifeLog 把 Mac 应用活动、iPhone 随记、录音、截图和保存的文章整理到 Mac 上的加密时间线里。用中文提问，点开回答下方的引用，就能回到当时的记录。
 
-## 旧版 0.5 演示及兼容说明
+**Apple 芯片 · macOS 26 及以上 · 简体中文界面**
 
-下文保留旧版界面与操作说明。符合新版系统要求时根目录启动器默认进入 0.12.0。
+## 从一个项目名找回当时的记录
 
-![LifeLog Local · Mac 本地个人时间线](docs/images/cover.svg)
+在「AI 对话」输入「星河项目」，可以找到一条准备做搜索测试的随记，以及一篇介绍离线检索的文章。点击编号卡片查看来源，也可以追问「第一条的原文」。
 
-<p align="center">
-  <a href="README.md">English</a> ·
-  <a href="#试用离线日报"><strong>试用离线日报</strong></a> ·
-  <a href="#在-mac-上构建">安装说明</a> ·
-  <a href="FORMAT.md">文件格式</a> ·
-  <a href="CONTRIBUTING.md">参与开发</a>
-</p>
+![浅色模式的 AI 对话页，星河项目的随记与网页正文分别对应两张编号引用卡片](docs/images/assistant-0.12.0.png)
 
-**LifeLog Local** 把 Mac 上的应用切换、随手写下的想法和从 iPhone 保存的内容，按时间排在一起。从 Mac 菜单栏就能打开时间线，日常记录和搜索都在本机完成，无需账号、服务器或 GPT。
+*两张截图均使用合成资料。这个例子中，模型摘要未通过原文核验，页面直接显示本机检索摘录。*
 
-**0.5 新界面** · 在底部写随记，按回车保存到今天。按 ⌘N 回到输入框，按 ⌘, 打开采集设置。随记在右，设备事件在左。可以收起侧栏专心回看，浅色、深色和减少透明度跟随 Mac 设置。
+## 看看哪些话题反复出现
 
-![浅色模式下的 Mac 时间线，左边显示跨设备去重后的时长，右边按时间列出随记和应用事件](docs/images/timeline.png)
+「记忆与洞察」按主题列出记录数量、涉及天数和来源。展开「项目 · 星河」，就能对照两天里的随记与网页。归类有误时，可以纠正、隐藏或排除这条记忆，原始记录仍然保留。
 
-*图中为 SwiftUI 界面和 18 条模拟记录。时间按 UTC+8 显示。[0.5.0 源码预览版](VERSION) · [macOS 13 及以上](#在-mac-上构建) · [构建与测试](https://github.com/joemaskff-blip/LifeLog-Local/actions/workflows/checks.yml) · [MIT 许可](LICENSE)*
+![深色模式的记忆与洞察页，按计划、项目和开发主题归类，星河项目有跨两天的两条依据](docs/images/knowledge-0.12.0.png)
 
-## 找回上午看过的文章
-
-上午在手机上收藏了一篇文章，下午在 Mac 上随手记了一句话。晚上只记得「阅读」两个字。点「搜索记录」或按 ⌘F，输入关键词并回车，就能一起找到那条收藏、相关随记和两条应用开关记录。左侧保留全天统计，方便对照时间。
-
-![深色模式中搜索「阅读」，显示四条跨设备结果，包括一条带有示例网址的收藏](docs/images/search.png)
-
-| 想做什么 | 怎么用 |
+| 功能 | 可以做什么 |
 | --- | --- |
-| 回看一天的时间 | 按需开启 Mac 前台应用记录。设备间重叠的时间只算一次，缺少配对的事件单独列出。 |
-| 决定哪些内容入库 | 指定 iPhone 收件文件夹，先核对分享、图片、语音和通知。想搜图中文字时，再对单张图片运行本机识别。 |
-| 把记录带走 | 导出含原件的整日记录，提供离线网页、Markdown 和 JSONL。也可以创建加密备份，在新目录验证恢复。 |
+| 本地对话 | 先检索，再让 Qwen 选摘，并逐条核对原文。支持连续追问、保存、归档和恢复对话。 |
+| 语义搜索 | 结合关键词、BGE 语义相似度、日期范围和来源筛选，查找截图识别文字、语音转写和 Apple Vision 画面标签。 |
+| 周期回顾 | 对比日、周、月档案，回看反复关注的主题和可能遗漏的计划。前台时长为估算值，计划是否完成需核对原文。 |
+| 采集与管理 | 从指定目录导入 iPhone 文件，按需开启 Dia 指定 HTTPS 网站正文采集。查看后台任务和空间占用，清理仅提供预览。 |
 
-## 试用离线日报
+## 安装
 
-**[下载源码 ZIP](https://github.com/joemaskff-blip/LifeLog-Local/archive/refs/heads/main.zip)**，解压后双击 `docs/demo.html` 即可试用，无需安装应用。
+1. 如未安装 Apple 命令行工具，先运行 `xcode-select --install`。从旧版升级时，请先备份资料库，再退出并锁定旧版。
+2. 解压 [Mac 安装包](https://github.com/joemaskff-blip/LifeLog-Local/releases/download/v0.12.0/LifeLog-0.12.0-macOS-arm64.zip)，运行 `Install.command`。应用安装在 `~/Applications/LifeLog-0.12.0/`。应用使用本机临时签名，未经 Apple 公证。若系统阻止打开，请按[源码构建说明](Mac/README.md)操作。
+3. 需要语义检索和 AI 总结时，在解压目录运行 `install-bge.command` 和 `install-qwen.command`。已安装匹配模型可跳过。首次下载权重需要联网，推理在本机完成。
 
-1. 在搜索框输入 `五分钟 位置`，找到 15:10 的那条随记。
-2. 清空搜索，查看全部 18 条记录。切换到「收藏」，就能看到上午保存的示例网址。
-3. 看看为什么有 1 条「配对待核」。18:24 打开了地图，之后缺少关闭记录，所以这段时间没有计入前台时长。
+**隐私提示**　选择 iCloud 收件目录后，文件会按你的设置跨设备同步。敏感页面过滤可能遗漏内容，私密浏览前请暂停 Dia 采集。隐藏记忆会影响后续检索，已有对话和备份仍保留原内容。
 
-<details>
-<summary>用 Python 3.9 或更新版本重新生成模拟日报</summary>
+## 开发与 Agent 接棒
 
-在工程根目录运行以下命令，示例只会写入新建的临时目录。
+先读 **[Agent 交接说明](docs/AGENT-HANDOFF.md)**，也可以[单独下载交接文件](https://github.com/joemaskff-blip/LifeLog-Local/releases/download/v0.12.0/AGENT-HANDOFF.md)。当前源码位于 [Mac/](Mac/)，从仓库根目录运行 `bash Mac/Start.command --build-only` 即可构建。[开发指南](Mac/README.md)包含 49 项回归和合成资料自检的运行方法。
 
-```sh
-DEMO="$(python3 -B Tests/make_demo.py)"
-open "$DEMO/Timeline.html"
-```
-
-</details>
-
-## 在 Mac 上构建
-
-需要 macOS 13 或更新版本、Apple 命令行工具、Swift 5.9 以上编译器，以及带 SQLite 的系统 Python 3.9 或更新版本。手机事件需要自行配置生成对应文件的快捷指令。核对源码后，在工程目录运行以下命令。
-
-```sh
-zsh Start.command --build-only
-open build/LifeLog.app
-```
-
-脚本执行测试、编译、本机临时签名和隔离自检，第二行启动应用。该版本没有开发者公证，请保留系统安全设置。只检查环境可执行 `zsh Start.command --diagnose`。
-
-## 初次启动与旧版升级
-
-首次启动设置至少 12 个字符的口令，遗失无法找回。Mac 应用在 `~/Library/Application Support/LifeLog Local Vault/` 下创建 AES-256 加密的 APFS 稀疏磁盘映像，容量上限为 32 GiB，磁盘占用随实际写入增长。
-
-**从 0.2.0 升级会新建空库。** 旧版明文目录 `~/Library/Application Support/LifeLog Local/` 保留原样，不会自动导入或加密。请先独立备份旧库。
-
-1. 先用模拟数据，在「收件箱」选择专用收件文件夹。程序只读取顶层文件，保留原件。新图片、语音、分享和通知默认先审查。敏感词规则可能漏判，避免接入整个云盘或相册。
-2. 在「采集设置」按需开启前台应用记录和本机图片识别。排除名单只控制 Mac 记录。前台时长按配对区间估算，图片时间可能来自文件修改时间。语音转写引擎尚未启用。交易记录仅支持[命令行离线导入规范 CSV](FORMAT.md)。
-3. 可暂停采集、隔离异常批次并重试。用「巡检原件」检查副本，下载好对应源文件后用「重查原件」尝试修复。媒体校验不保证完整解码，强制退出可能丢失尚未写入的事件。
-4. 在「资料库」运行隔离自检，用「创建加密备份」生成备份，另存到安全介质。只恢复自己信任的备份，恢复到新目录后请检查内容。
-
-## 隐私与限制
-
-退出时请从菜单栏选「退出并锁定 LifeLog Local」，确认加密卷已推出。关闭窗口、休眠或强制退出都可能让资料库继续处于解锁状态。收件原件、文件夹路径等偏好设置，以及复制到卷外的文件不受该卷保护。云盘仍可能同步原件。日报导出包含所选整日的记录和附件，搜索不会缩小导出范围。
-
-命令行示例使用独立的明文目录，扫描时可加 `--review-media` 开启额外审查。不要用真实资料库运行示例。设备同步、权限、休眠唤醒和长期资源占用需要实机验证。
-
-[MIT 许可证](LICENSE)
+[完整源码 ZIP](https://github.com/joemaskff-blip/LifeLog-Local/releases/download/v0.12.0/LifeLog-0.12.0-Source.zip) · [SHA-256 校验清单](https://github.com/joemaskff-blip/LifeLog-Local/releases/download/v0.12.0/SHA256SUMS) · [历史说明与离线演示](docs/history/0.5.zh-CN.md) · [MIT 许可](LICENSE)

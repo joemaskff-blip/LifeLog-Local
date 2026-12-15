@@ -17,7 +17,7 @@ A phone event gets a receipt after its bytes have been verified. A duplicate tim
 
 ## Maintenance commands
 
-Use the temporary store from the README. Keep CLI experiments separate from the Mac vault. CLI databases, exports and ordinary snapshots are plaintext. Repeat the audit command while the result contains `"active": true`.
+Use the temporary store from the [offline demo](docs/history/0.5.en.md#try-the-demo). Keep CLI experiments separate from the Mac vault. CLI databases, exports and ordinary snapshots are plaintext. Repeat the audit command while the result contains `"active": true`.
 
 ```sh
 python3 -I -B Core/lifelog.py receipts --home "$STORE" --limit 25
