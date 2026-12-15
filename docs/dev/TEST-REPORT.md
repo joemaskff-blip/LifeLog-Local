@@ -44,3 +44,6 @@ The second candidate native job compiled further and found the historical report
 
 ## CP31—CP35 integrated checks
 Run `unshare -Urn bash Tools/check_local_acceptance.sh` from an isolated Linux runner, and `python3 -IB -m unittest discover -s Tests -v` for the compatibility line. The CP31 oracle is a 100-case numerical scope matrix, not a free-form answer benchmark. `unshare -Urn python3 -B Tools/bench_cp30_r1_reports.py --density 64` measures local Linux synthetic report load only. Device/build, independent cases, legacy scope and model limitations: [CP35 acceptance](CP35-INTELLIGENCE-ACCEPTANCE.md).
+
+## CP35-R1 exact-stage validation pointers
+The isolated portable candidate regression ran 301 cases on the current worker (298 pass, 3 conditional skips) and 119 on the compatibility worker (117 pass, 2 conditional skips). Re-run `unshare -Urn bash Tools/check_local_acceptance.sh` and `unshare -Urn python3 -IB -m unittest discover -s Tests -v`. Hosted native conclusions belong to the exact final Actions run. Synthetic scale uses `unshare -Urn python3 -B Tools/bench_cp35_r1_understanding.py`. Real, Linux-CPU source-selection protocol is separately evaluated by `Mac/bench_cp35_r1_understanding.py` with specifically authorised pinned assets, and does not stand in for native Mac ASR, OCR, or on-device launch validation.

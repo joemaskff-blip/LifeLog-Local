@@ -726,6 +726,34 @@
       "known_defect": "Observational windows only; independent review and hardware required.",
       "device_acceptance": "Observational windows only; independent review and hardware required.",
       "device_verified": false
+    },
+    {
+      "stage": "CP35-R1",
+      "goal": "Debounced scoped history, mixed website/app proofs, local source model and dirty index",
+      "source": [
+        "Mac/WorkerSource/chat_queries.py",
+        "Mac/WorkerSource/chat_history.py",
+        "Mac/WorkerSource/chat_proof.py",
+        "Mac/WorkerSource/understanding_model.py",
+        "Mac/WorkerSource/understanding_queue.py",
+        "Mac/Source/Sources/ChatProofSheet.swift"
+      ],
+      "tests": [
+        "Mac/test351_r1_mixed.py",
+        "Mac/test365_chat_freshness.py",
+        "Mac/test351_qwen_spans.py",
+        "Mac/test352_understanding_queue.py",
+        "Mac/Source/Sources/ResearchSamples.swift"
+      ],
+      "status": "partial",
+      "execution_chain": "scope → deterministic query → guarded receipt → evidence / optional visible model selection",
+      "input_output": "bounded request / original evidence, clear unknown, no execution",
+      "persistence": "encrypted vault, source fingerprints and minimal scoped derived state",
+      "test_status": "synthetic production paths and separate true Linux model evidence",
+      "ci": "exact candidate metadata in CI artifact",
+      "known_defect": "New model can omit evidence; reliable long-text understanding remains partial; large historical backlog not exhausted.",
+      "device_acceptance": "Native signed CI and physical device validation are different. Test three workflows in CP35-R1-ACCEPTANCE.md.",
+      "device_verified": false
     }
   ],
   "candidate_evidence": "CI builds bind each row to GITHUB_SHA and Actions URL in CAPABILITY-EVIDENCE.json; confirm all actual job conclusions separately.",

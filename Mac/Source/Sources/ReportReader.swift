@@ -45,10 +45,17 @@ struct ReportReader: View {
             if !markdown.isEmpty {
                 Text(ReportPeriodLabel.name(period ?? "")).font(.title2.bold())
                 if let totals,let coverage {
-                    HStack(alignment:.top,spacing:9) {
-                        measure("前台时长",statDuration(totals.observed_ms))
-                        measure("实际覆盖","\(coverage.days_with_evidence) 天")
-                        measure("未覆盖","\(coverage.days_unknown) 天")
+                    ViewThatFits(in:.horizontal){
+                        HStack(alignment:.top,spacing:9){
+                            measure("前台时长",statDuration(totals.observed_ms)).frame(minWidth:125)
+                            measure("实际覆盖","\(coverage.days_with_evidence) 天").frame(minWidth:105)
+                            measure("未覆盖","\(coverage.days_unknown) 天").frame(minWidth:105)
+                        }
+                        VStack(spacing:6){
+                            measure("前台时长",statDuration(totals.observed_ms))
+                            measure("实际覆盖","\(coverage.days_with_evidence) 天")
+                            measure("未覆盖","\(coverage.days_unknown) 天")
+                        }
                     }
                     if coverage.status != "observed" {
                         Label("未覆盖不等于零",systemImage:"info.circle")

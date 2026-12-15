@@ -7,6 +7,7 @@ struct AssistantPage:View {
  @AtlasState private var refError=""
  @AtlasState private var refTicket=UUID()
  @AtlasState private var archived=false
+ @AtlasState private var proofSelection:ChatProofSelection?
  private var name:String {store.data?.key ?? ""}
  private var state:String {archived ? "归档":""}
  private func send(){
@@ -39,18 +40,32 @@ struct AssistantPage:View {
     }
  }
  private func invalidate(){
-    refTicket=UUID();original=nil;refError="";store.invalidate()
+    refTicket=UUID();original=nil;proofSelection=nil;refError="";store.invalidate()
+ }
+ private func title(_ key:String)->String {
+    if let title=store.data?.chat_titles?[key],!title.isEmpty{return title}
+    let suffix=key.split(separator:" ").last.map(String.init) ?? ""
+    return suffix.utf8.count==8 && suffix.utf8.allSatisfy({(48...57).contains($0)||(97...102).contains($0)})
+        ? "对话 "+suffix.uppercased() : "本机对话"
+ }
+ private func showProof(_ turn:Int,_ claim:Int){
+    guard !name.isEmpty,let stamp=store.data?._privacy,ResearchPrivacy.matches(stamp) else{invalidate();return}
+    proofSelection=ChatProofSelection(chat:name,turn:turn,claim:claim,privacy:stamp)
+ }
+ private func recheck(_ turn:Turn){
+    guard !archived,!store.busy,turn.can_revalidate==true,let ident=turn.turn_id else{return}
+    store.load(log.reserve,"revalidate",name,"","",turn:ident)
  }
  private var history:some View {
    HStack {
      Menu {
        ForEach(store.data?.options ?? [],id:\.self){item in
-         Button(String(item.dropLast(11))){store.load(log.reserve,"chat",item,state)}
+         Button(title(item)){store.load(log.reserve,"chat",item,state)}
        }
        Divider()
        Button(archived ? "返回最近对话":"查看已归档"){archived.toggle();store.load(log.reserve,"chat","",state)}
        if !name.isEmpty {Button(archived ? "恢复此对话":"归档此对话"){store.load(log.reserve,"archive",name,state)}}
-     } label:{Label(name.isEmpty ? (archived ? "已归档":"对话记录"):String(name.dropLast(11)),systemImage:"clock.arrow.circlepath").lineLimit(1)}
+     } label:{Label(name.isEmpty ? (archived ? "已归档":"对话记录"):title(name),systemImage:"clock.arrow.circlepath").lineLimit(1)}
      .fixedSize(horizontal:false,vertical:true).frame(maxWidth:310)
      Spacer()
      Button {archived=false;store.text="";store.load(log.reserve,"new")}label:{Label("新对话",systemImage:"square.and.pencil")}
@@ -79,7 +94,7 @@ struct AssistantPage:View {
          VStack(alignment:.leading,spacing:16){
            let turns=store.data?.turns ?? []
            if turns.isEmpty {empty.frame(maxWidth:.infinity)}
-           ForEach(turns.indices,id:\.self){i in ConversationTurnCard(t:turns[i],open:open)}
+           ForEach(turns.indices,id:\.self){i in ConversationTurnCard(t:turns[i],open:open,proof:showProof,revalidate:recheck)}
            if store.busy {HStack {ProgressView().controlSize(.small);Text("正在本机查找与核对…").foregroundStyle(.secondary)}}
            Color.clear.frame(height:1).id("end")
          }.padding(.horizontal,4)
@@ -99,20 +114,39 @@ struct AssistantPage:View {
      Text("仅在本机处理  ·  对话随资料库加密保存  ·  ⌘ ↩ 发送").font(.caption).foregroundStyle(.secondary)
    }.frame(maxWidth:720).padding(.horizontal,28).frame(maxWidth:.infinity)
    .sheet(item:$original){OriginalView(row:$0)}
+   .sheet(item:$proofSelection){pick in ChatProofSheet(pick:pick)}
    .researchPrivacy(store.data?._privacy){invalidate()}
-   .onDisappear{refTicket=UUID();original=nil}
-   .onAppear{if store.data==nil {store.load(log.reserve,"chat")}}
+   .onDisappear{refTicket=UUID();original=nil;proofSelection=nil}
+   .task{
+       if store.data==nil {store.load(log.reserve,"chat")}
+       while !Task.isCancelled {
+           do{try await Task.sleep(for:.seconds(7))}catch{break}
+           if !store.busy,!name.isEmpty,let snapshot=store.data,let stamp=snapshot._privacy,
+              let previous=snapshot._content,let live=ResearchPrivacy.liveContent(matching:stamp),live != previous {
+               store.load(log.reserve,"chat",name,state)
+           }
+       }
+   }
  }
 }
 
 struct ConversationTurnCard:View {
  let t:Turn
  var open:(String)->Void={_ in}
+ var proof:(Int,Int)->Void={_,_ in}
+ var revalidate:(Turn)->Void={_ in}
  var body:some View {
    VStack(alignment:.leading,spacing:15){
      HStack {Spacer(minLength:50);Text(verbatim:t.question).textSelection(.enabled).padding(.horizontal,17).padding(.vertical,11).background(.teal.opacity(0.13),in:RoundedRectangle(cornerRadius:20))}
      Label("LifeLog",systemImage:"sparkles").font(.headline).foregroundStyle(.teal)
      Text(verbatim:t.answer).font(.system(size:15)).lineSpacing(5).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+     if t.status=="needs_refresh" {
+       Label("原回答按当时的资料保存，当前范围或版本已有变化。",systemImage:"clock.arrow.circlepath")
+         .font(.caption).foregroundStyle(.orange)
+     }
+     if t.can_revalidate==true {
+       Button("按原问题重新核验"){revalidate(t)}.buttonStyle(.link)
+     }
      ForEach(t.sources.indices,id:\.self){i in
        let source=t.sources[i]
        VStack(alignment:.leading,spacing:7){
@@ -124,6 +158,14 @@ struct ConversationTurnCard:View {
            }.contentShape(Rectangle())
          }.buttonStyle(.plain)
          Text(verbatim:source.label+" · "+source.text).lineLimit(2).foregroundStyle(.secondary)
+         if let turn=t.turn_id,let metadata=source.proof {
+           Button(metadata.status=="complete" ? "分页查看全部 \(metadata.total) 条统计依据" : "查看有限的统计依据") {
+             proof(turn,i)
+           }.buttonStyle(.link)
+           if metadata.status != "complete" {
+             Text("已达证据预算，当前结果不代表完整依据。").font(.caption).foregroundStyle(.secondary)
+           }
+         }
          if source.refs.count>1 {
            DisclosureGroup("更多原始依据"){
              ForEach(Array(source.refs.prefix(12).enumerated()),id:\.offset){row in

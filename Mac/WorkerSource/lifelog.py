@@ -1321,7 +1321,7 @@ def sealed(con,home,secret):
 
 def research_worker(name):
     # Fixed internal names only; a request never supplies an import or file path.
-    if name not in ('statistics','research','memory','comparison','period_reports','understandings'):raise ValueError("未知统计模块")
+    if name not in ('statistics','research','memory','comparison','period_reports','understandings','understanding_model'):raise ValueError("未知统计模块")
     spec=importlib.util.spec_from_file_location('_ll_research_'+name,Path(__file__).with_name(name+'.py'))
     module=importlib.util.module_from_spec(spec)
     sys.modules[spec.name]=module
@@ -1349,7 +1349,7 @@ def research_request(home,args):
     if incomplete(home) or target.is_symlink() or not target.is_file():
         raise ValueError("资料库未就绪，无法读取活动统计")
     api=sys.modules[__name__]
-    write=mode in ('refresh','publish','report_tick','report_retry','knowledge_refresh','knowledge_alias') if args.cmd=='statistics' else mode in ('commit','attest')
+    write=mode in ('refresh','publish','report_tick','report_retry','knowledge_refresh','knowledge_alias','understand_model') if args.cmd=='statistics' else mode in ('commit','attest')
     if write and not args.vault_id:
         raise ValueError("保存研究或派生缓存需要已解锁的加密资料库")
     manager=database(home) if write else contextlib.closing(sqlite3.connect(target.as_uri()+"?mode=ro",uri=True,timeout=2))
@@ -1383,6 +1383,8 @@ def research_request(home,args):
 
 def statistics_value(con,module,home,api,args,payload):
     mode=payload['mode']
+    if mode in ('understand_model','understand_model_read'):
+        return research_worker('understanding_model').run(con,home,api,module,args,payload)
     if mode in ('understand_source','knowledge_refresh','knowledge_timeline','knowledge_alias','knowledge_episode'):
         return research_worker('understandings').run(con,home,api,module,payload)
     if mode=='comparison':
@@ -1462,6 +1464,34 @@ def run(args):
     request=None
     if args.cmd=="memory":
         request={} if args.auto or args.item else json.load(sys.stdin)
+        if request.get("atlas") and request.get("mode")=="chat_proof":
+            dbpath=home/"LifeLog.sqlite3"
+            if incomplete(home) or dbpath.is_symlink() or not dbpath.is_file():
+                raise ValueError("资料库未就绪，无法回查统计")
+            fences=visibility_module()
+            spec=importlib.util.spec_from_file_location("_ll_chat_proof",Path(__file__).with_name("chat_proof.py"))
+            proof=importlib.util.module_from_spec(spec);spec.loader.exec_module(proof)
+            def open_proof():
+                con=sqlite3.connect(dbpath.as_uri()+"?mode=ro",uri=True,timeout=2)
+                try:
+                    con.row_factory=sqlite3.Row
+                    con.execute("PRAGMA trusted_schema=OFF")
+                    con.execute("PRAGMA query_only=ON")
+                    con.execute("BEGIN")
+                    return con
+                except BaseException:
+                    con.close()
+                    raise
+            with contextlib.closing(open_proof()) as con:
+                start=proof.receipt(con,fences)
+                values=proof.page(con,home,sys.modules[__name__],request,fences)
+            scope_guard=values.pop("_scope_guard",None)
+            with contextlib.closing(open_proof()) as con:
+                observed=proof.receipt(con,fences)
+                if start[0]!=observed[0] or (start[1]!=observed[1] and
+                        (not scope_guard or not proof.scope_match(con,sys.modules[__name__],*scope_guard))):
+                    return proof.empty("stale",observed[0],request["offset"])
+            return values
         if request.get("atlas") and request.get("mode")=="paths":
             # The path view is evidence-only. Bypass database() so a read
             # never creates a vault, migrates the DB, or writes Atlas caches.

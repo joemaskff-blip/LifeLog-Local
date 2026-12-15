@@ -180,6 +180,7 @@ struct LLPeriodicReport:Decodable {
     private var nextCache=Date.distantPast
     private var nextKnowledge=Date.distantPast
     private var active=false
+    private struct KnowledgeTick:Decodable {let scanned:Int;let cycle_complete:Bool}
     func step(_ log:Journal){
         let identity=Worker.vaultID
         if session != identity {session=identity;next = .distantPast;nextCache = .distantPast;nextKnowledge = .distantPast}
@@ -206,11 +207,21 @@ struct LLPeriodicReport:Decodable {
         Worker.queue.async {
             do {
                 // Preserve the serial vault command order; stop if the Mac is busy again.
+                var hurry=false
                 for data in encoded {
-                    guard Worker.vaultID==identity,LifeLogIdleSeconds()>=90 else{break}
-                    _=try Worker.call("statistics",input:data)
+                    guard Worker.vaultID==identity,LifeLogIdleSeconds()>=90,
+                          !ProcessInfo.processInfo.isLowPowerModeEnabled,
+                          ProcessInfo.processInfo.thermalState == .nominal else{break}
+                    let raw=try Worker.call("statistics",input:data)
+                    if let progress=try? JSONDecoder().decode(KnowledgeTick.self,from:raw) {
+                        hurry=progress.scanned>=8 && !progress.cycle_complete
+                    }
                 }
-                DispatchQueue.main.async {self.active=false}
+                let backlog=hurry
+                DispatchQueue.main.async {
+                    self.active=false
+                    if backlog && self.session==identity {self.nextKnowledge=Date().addingTimeInterval(120)}
+                }
             } catch {
                 DispatchQueue.main.async {
                     self.active=false

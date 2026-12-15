@@ -50,7 +50,7 @@ jobs:
           echo "Built LifeLog $version ($bundleBuild) on $(sw_vers -productVersion) $(uname -m)"
           if [[ "$GITHUB_REF" == refs/heads/development/cp26-30-final-candidate ]]; then test "$bundleBuild" = 30002; fi
           if [[ "$GITHUB_REF" == refs/heads/development/cp31-35-intelligence-engine ]]; then
-            test "$bundleBuild" = 35002
+            test "$bundleBuild" = 35003
             test "$(cat LifeLog.app/Contents/Resources/BuildProvenance.txt)" = "$GITHUB_SHA"
           fi
           test "$version" = "$(cat ../VERSION)"

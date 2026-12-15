@@ -29,3 +29,6 @@ See [the acceptance and rollback manual](CP30-OPERATOR-ACCEPTANCE.md), [the P0â€
 
 ## CP31â€”CP35 intelligence candidate
 Source checkpoint follows `922a28c` on `development/cp31-35-intelligence-engine`. [Exact scope and truth boundaries](CP35-INTELLIGENCE-ACCEPTANCE.md): deterministic question planning and cross-device statistics, revocable answers, source-bound lineage, native report/status reading, and opt-in observational research. New local-model measurement and remaining broad research/UI goals are not claimed. Inspect the Actions run for the exact current SHA rather than this prose.
+
+## CP35-R1
+Limited follow-up on intelligence branch. See [fix, evidence and remaining matrix](CP35-R1-ACCEPTANCE.md). Stats proof, source JSON and new build intentionally remain separate from general AI claims.

@@ -1,17 +1,24 @@
 import SwiftUI
 import Combine
 struct Evidence:Codable {
+ struct Proof:Codable {let status:String;let total:Int}
  let title,text,label:String
  let refs:[String]
+ var proof:Proof?=nil
 }
 struct Turn:Codable {
  let question,answer:String
  let sources:[Evidence]
  let status:String?
+ let turn_id:Int?
+ let can_revalidate:Bool?
+ let freshness_reason:String?
 }
 struct AtlasData:Decodable {
  let blocks:[Evidence],options:[String],key:String,count:Int,turns:[Turn],model:Bool,free:Int
  let _privacy:String?
+ let _content:Int64?
+ let chat_titles:[String:String]?
 }
 @MainActor final class AtlasStore:ObservableObject {
  @Published var data:AtlasData?
@@ -21,15 +28,17 @@ struct AtlasData:Decodable {
  func invalidate(){
     revision+=1;data=nil;busy=false;text="";error="来源可见性变了，请重新打开或查询。"
  }
- func load(_ reserve:Int,_ mode:String,_ key:String="",_ state:String="",_ q:String=""){
+ func load(_ reserve:Int,_ mode:String,_ key:String="",_ state:String="",_ q:String="",turn:Int?=nil){
     guard !busy else{return}
     guard !Archive.shared.busy else{error="后台正在整理，完成后请重试";return}
     if mode=="review" {NotificationCenter.default.post(name:.lifeLogResearchVisibilityChanging,object:nil)}
     let identity=Worker.vaultID
     revision+=1
-    let ticket=revision,verify=["ask","chat","archive","new"].contains(mode)
+    let ticket=revision,verify=["ask","chat","archive","new","revalidate"].contains(mode)
     busy=true;MemoryStore.active+=1;error=""
-    let payload=["atlas":"1","mode":mode,"key":key,"state":state,"q":q]
+    var options=["atlas":"1","mode":mode,"key":key,"state":state,"q":q]
+    if let turn{options["turn_id"]=String(turn)}
+    let payload=options
     MemoryStore.queue.async {
       do {
         let result=try JSONDecoder().decode(AtlasData.self,from:Worker.call("memory",["--reserve-mib",String(reserve)],input:JSONEncoder().encode(payload)))

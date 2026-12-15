@@ -32,7 +32,7 @@ if [ "$#" -eq 0 ]; then
     test120.ChatTest.test_history test120.ChatTest.test_intents test120.ChatTest.test_malformed \
     test120.ChatTest.test_chinese_project test120.ChatTest.test_clipped \
     test120.ChatTest.test_no_ocr test120.ChatTest.test_reference_followup test120.ChatTest.test_resume_index
-  for test in test013*.py test140*.py test141*.py test150*.py test160*.py test170*.py test180*.py test19*.py test20*.py test21*.py test22*.py test23*.py test24*.py test25*.py test27*.py test28*.py test29*.py test30*.py test31*.py test32*.py test33*.py test34*.py test35*.py; do
+  for test in test013*.py test140*.py test141*.py test150*.py test160*.py test170*.py test180*.py test19*.py test20*.py test21*.py test22*.py test23*.py test24*.py test25*.py test27*.py test28*.py test29*.py test30*.py test31*.py test32*.py test33*.py test34*.py test35*.py test36*.py test37*.py; do
     if [ -f "$test" ]; then set -- "$@" "${test%.py}"; fi
   done
 fi

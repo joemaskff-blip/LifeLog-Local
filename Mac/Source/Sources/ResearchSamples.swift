@@ -94,6 +94,15 @@ extension Worker {
         let chat=try JSONDecoder().decode(AtlasData.self,from:call("memory",input:JSONSerialization.data(withJSONObject:chatRequest)))
         guard let turn=chat.turns.last,turn.answer.contains("32.0 分钟"),!turn.sources.isEmpty
             else{throw Failure(message:"原生问答合成入口未产生精确的 32 分钟与原始证据")}
+        struct PageFixture:Decodable {let status:String;let refs:[Ref];let has_more:Bool;struct Ref:Decodable {let id:String}}
+        if let tid=turn.turn_id,let claim=turn.sources.firstIndex(where:{$0.proof?.status=="complete"}) {
+            let request:[String:Any]=["atlas":"1","mode":"chat_proof","key":chat.key,"turn":tid,
+                                      "claim":claim,"offset":0,"limit":1]
+            let page=try JSONDecoder().decode(PageFixture.self,from:call("memory",input:JSONSerialization.data(withJSONObject:request)))
+            guard page.status=="available",page.has_more,page.refs.count==1 else {
+                throw Failure(message:"统计依据的原生分页返回不正确")
+            }
+        } else {throw Failure(message:"统计回答应同时保留可分页的完整依据")}
         try sampleImage(ScrollView{ConversationTurnCard(t:turn)},title:"本机 AI 对话",
                         at:dest.appendingPathComponent("Conversation-Light.png"),dark:false)
         let textReq=["mode":"understand_source","ref":ref]
@@ -116,6 +125,18 @@ extension Worker {
            else{throw Failure(message:"原生分布未保留网站采样证据或重复累计前台时长")}
         try sampleImage(ResearchDistributionPanel(value:distribution,expanded:true),title:"活动时段与数据来源",
                         at:dest.appendingPathComponent("Distribution-Light.png"),dark:false)
+        try sampleImage(ScrollView{ReportReader(markdown:report.report.markdown,period:report.period,
+                           totals:report.totals,coverage:report.coverage)},title:"紧凑周期报告",
+                        at:dest.appendingPathComponent("Report-Compact-Dark.png"),dark:true,width:640,height:640)
+        let root=lab.appendingPathComponent("SyntheticApplications")
+        let other=root.appendingPathComponent("LifeLog-legacy/LifeLog.app/Contents")
+        try fm.createDirectory(at:other,withIntermediateDirectories:true)
+        let fake=["CFBundleIdentifier":"local.personal.LifeLog","CFBundleShortVersionString":"0.12.0","CFBundleVersion":"20"]
+        try PropertyListSerialization.data(fromPropertyList:fake,format:.binary,options:0)
+            .write(to:other.appendingPathComponent("Info.plist"))
+        guard InstallProbe.scan([root],current:RuntimeIdentity.location).first?.version=="0.12.0" else{
+            throw Failure(message:"已知旧安装目录未能给出安全提示")
+        }
         print("PASS · SwiftUI 合成截图、日期下钻、原件回查与未覆盖状态")
     }
 

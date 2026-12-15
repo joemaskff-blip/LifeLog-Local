@@ -158,11 +158,12 @@ sys.modules['<run_path>']=type('API',(),p); sys.argv=sys.argv[1:]; sys.exit(d['m
         self.assertIn('书面意见',self.turn('渡桥方案')['answer'])
         self.worker('memory',dict(atlas='1',mode='review',state='',key=ENSURE,q=''))
 
-    def test_late_ingest_hides_old_aggregate_but_keeps_typed_follow_up(self):
+    def test_late_ingest_marks_old_aggregate_but_keeps_typed_follow_up(self):
         one=self.ask('今天使用抖音多久？')
         self.worker('log',[dict(id=str(uuid.uuid4()),app='随记',kind='note',at=self.clock,body='合成的迟到条目。')])
         two=self.ask('那昨天呢？',one['key'])
-        self.assertEqual(two['turns'][0]['status'],'stale')
+        self.assertEqual(two['turns'][0]['status'],'needs_refresh')
+        self.assertEqual(two['turns'][0]['freshness_reason'],'scope_changed')
         self.assertEqual(self.observed(two['turns'][-1]),43*M)
 
     def test_nonadjacent_compare_uses_named_reference_day(self):

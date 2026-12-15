@@ -9,6 +9,7 @@ memory=module('memory')
 GROUNDED_REPLY=True
 daily=module('analysis')
 chat_queries=module('chat_queries')
+chat_history=module('chat_history')
 def encode(x):return json.dumps(x,ensure_ascii=False,separators=(',',':'))
 def hashof(x):return hashlib.sha256(encode(x).encode()).hexdigest()
 def schema(c):
@@ -156,7 +157,7 @@ def run(c,home,api,args,req):
         old=c.execute('select correction from ll_review where id=?',(ident,)).fetchone()
         edit=old[0] if old else ''
     with c:c.execute('insert or replace into ll_review values(?,?,?)',(ident,state,edit if state else ''))
- private_mode=mode in ('chat','ask','archive','new')
+ private_mode=mode in ('chat','ask','archive','new','revalidate')
  fences=api.visibility_module() if private_mode else None
  privacy=fences.current(c) if private_mode else None
  if private_mode and privacy is None:
@@ -164,7 +165,7 @@ def run(c,home,api,args,req):
  key=req.get('key','')
  blocks=[];options=[];turns=[]
  if private_mode:
-    key,options,turns=chat(c,home,api,args,req,fences,privacy)
+    key,options,turns,content_revision=chat(c,home,api,args,req,fences,privacy)
     rows=[]
  else:
     entries=api.events(c,home,args.day,all_days=True,memory_only=True)
@@ -191,6 +192,8 @@ def run(c,home,api,args,req):
  if private_mode:
     if fences.fresh(home/'LifeLog.sqlite3')!=privacy:raise ValueError('来源可见性已变化，请重新读取对话')
     result['_privacy']=privacy
+    result['_content']=content_revision
+    result['chat_titles']=chat_history.titles(c,options)
  return result
 
 def follow(question,context,today):
@@ -402,14 +405,6 @@ def chat_quote(body):
  if not body or record_instruction(body):return None
  return next((x for x in natural_units(body) if 4<=len(x)<=240),None)
 
-def historical_turn(raw,privacy,content):
- try:
-    value=json.loads(raw)
-    if isinstance(value,dict) and value.get('_privacy')==privacy and (value.get('_content') is None or value['_content']==content):
-        return value
- except (TypeError,ValueError):pass
- return dict(question='旧问题已隐藏',answer='来源或记录已更新，旧回答不再显示。请重新提问以核验证据。',sources=[],status='stale')
-
 def chat(c,home,api,args,req,fences,privacy):
  import uuid
  c.executescript("""
@@ -419,17 +414,27 @@ def chat(c,home,api,args,req,fences,privacy):
  CREATE TABLE IF NOT EXISTS ll_answers(stamp TEXT PRIMARY KEY, answer TEXT);
  CREATE TABLE IF NOT EXISTS ll_chat_fence_v1(id INTEGER PRIMARY KEY CHECK(id=1),privacy TEXT NOT NULL);
  """)
+ chat_history.labels(c)
  mode=req['mode'];name=req.get('key','');archived=int(req.get('state')=='归档')
+ def new_name():
+    while True:
+        candidate='对话 · '+uuid.uuid4().hex[:8]
+        if not c.execute('SELECT 1 FROM ll_chats WHERE name=?',(candidate,)).fetchone():return candidate
  def fresh():return fences.fresh(home/'LifeLog.sqlite3')
  # Require live visibility at entry and while publishing local derived state.
  if fresh()!=privacy:raise ValueError('来源可见性已变化，请重新读取对话')
- if mode in ('ask','archive','chat','new'):
-    with c:
-        for old, in c.execute("SELECT name FROM ll_chats WHERE name NOT GLOB '对话 · ????????'").fetchall():
-            replacement='对话 · '+uuid.uuid4().hex[:8]
-            c.execute('UPDATE ll_chats SET name=? WHERE name=?',(replacement,old))
-            c.execute('UPDATE ll_turns SET name=? WHERE name=?',(replacement,old))
-            if name==old:name=replacement
+ with c:
+        prior_labels=c.execute("""SELECT h.name FROM ll_chats h LEFT JOIN ll_chat_labels_v1 l ON l.name=h.name
+                                   WHERE l.name IS NULL ORDER BY h.modified,h.name""").fetchall()
+        for old, in prior_labels:
+            label_key=old
+            if not chat_history.KEY.fullmatch(old):
+                label_key=new_name()
+                c.execute('UPDATE ll_chats SET name=? WHERE name=?',(label_key,old))
+                c.execute('UPDATE ll_turns SET name=? WHERE name=?',(label_key,old))
+                c.execute('UPDATE ll_chat_labels_v1 SET name=? WHERE name=?',(label_key,old))
+                if name==old:name=label_key
+            chat_history.remember_label(c,label_key,'legacy')
         last=c.execute('SELECT privacy FROM ll_chat_fence_v1 WHERE id=1').fetchone()
         if last is None or last[0]!=privacy:
             c.execute('DELETE FROM ll_answers')
@@ -441,35 +446,43 @@ def chat(c,home,api,args,req,fences,privacy):
     with c:c.execute('update ll_chats set archived=? where name=?',(1-archived,name))
     options=names();name=''
  if mode=='chat' and not name and options:name=options[0]
- if mode=='ask':
-    question=req['q'].strip()[:240]
-    if not question or archived:raise ValueError('请在使用中的对话输入问题')
-    if not name:name='对话 · '+uuid.uuid4().hex[:8]
+ revision=chat_history.statistics_revision()
+ model=daily.model_generation()
+ if mode in ('ask','revalidate'):
+    if archived:raise ValueError('请在使用中的对话输入问题')
+    revalidated=None
+    if mode=='revalidate':
+        raw=req.get('turn_id')
+        if not name or not isinstance(raw,str) or not re.fullmatch(r'[1-9][0-9]{0,17}',raw):
+            raise ValueError('需要可重查的本机统计回答')
+        one=c.execute('SELECT payload FROM ll_turns WHERE name=? AND seq=?',(name,int(raw))).fetchone()
+        existing=chat_history.history_row(one[0],privacy) if one else None
+        if existing is None:raise ValueError('旧回答已撤销或不存在，不能重新核对')
+        revalidated=chat_history.validate_plan(existing.get('plan'),api)
+        question=existing["question"]
+    else:
+        question=req['q'].strip()[:240]
+        if not question:raise ValueError('请在使用中的对话输入问题')
+    if not name:name=new_name()
     prior=c.execute('select context,payload from ll_turns where name=? order by seq desc limit 1',(name,)).fetchone()
-    content=fences.content(c)
-    previous=historical_turn(prior[1],privacy,content) if prior else {}
-    stable_plan=None
-    if prior:
-        typed=historical_turn(prior[1],privacy,None)
-        if typed.get('status')=='stale':
-            try:
-                raw_prior=json.loads(prior[1])
-                if isinstance(raw_prior,dict) and raw_prior.get('_privacy')==privacy:stable_plan=raw_prior.get('plan')
-            except (TypeError,ValueError):pass
-        else:stable_plan=typed.get('plan')
-    can_follow=bool(prior and previous.get('status')!='stale')
-    ref=re.search(chat_queries.REF,question)
+    previous=chat_history.history_row(prior[1],privacy) if prior else None
+    stable_plan=previous.get('plan') if previous else None
+    can_follow=bool(previous)
+    ref=None if revalidated else re.search(chat_queries.REF,question)
     own=not c.in_transaction
     if own:c.execute('BEGIN')
     try:
-        if fences.current(c)!=privacy or fences.content(c)!=content:raise ValueError('资料已更新，请重新提问')
-        p=None if ref else chat_queries.plan(question,api.local(api.now()).date(),memory,stable_plan,module('statistics').CATEGORIES)
+        if fences.current(c)!=privacy:raise ValueError('来源可见性已变化，请重新读取对话')
+        p=revalidated or (None if ref else chat_queries.plan(question,api.local(api.now()).date(),memory,stable_plan,module('statistics').CATEGORIES))
+        scoped=bool(p and p.get('kind') in chat_history.FIXED)
+        input_stamp=chat_history.fingerprint(c,api,p) if scoped else None
+        snapshot_content=fences.content(c)
         query=question
         stamp=None
         if ref:
             index='一二三四五六七八'.find(ref[1]) if not ref[1].isdigit() else int(ref[1])-1
             sources=[]
-            original=previous.get('sources',[])
+            original=previous.get('sources',[]) if previous else []
             ids=original[index]['refs'] if 0<=index<len(original) else []
             stats=module('statistics')
             for ident in ids[:2]:
@@ -523,19 +536,30 @@ def chat(c,home,api,args,req,fences,privacy):
     finally:
         if own:c.rollback()
     if answer is None:answer=reply(home,query,sources)
-    payload=encode(dict(question=question,answer=answer,sources=sources,status='available',
-                        plan=p,_privacy=privacy,_content=content if p else None))
+    data=dict(question=question,answer=answer,sources=sources,status='available',plan=p if scoped else None,_privacy=privacy,
+              _content=snapshot_content if scoped else None)
+    if scoped:data['_scope_v1']=dict(statistics=revision,input=input_stamp)
+    elif stamp:data['_model_v1']=model
+    payload=encode(data)
     with c:
         if not c.in_transaction:c.execute('BEGIN IMMEDIATE')
-        if fences.current(c)!=privacy or (p and fences.content(c)!=content):
-            raise ValueError('资料已更新，旧回答没有保存，请重新提问')
+        if fences.current(c)!=privacy:
+            raise ValueError('来源可见性已变化，旧回答没有保存')
+        # A new relevant observation may land during computation. Keep a
+        # verified answer as a historical snapshot, and label it on read.
         if stamp and answer.startswith('Qwen'):c.execute('insert or ignore into ll_answers values(?,?)',(stamp,answer))
-        c.execute('insert or replace into ll_chats values(?,?,0)',(name,api.now()))
+        c.execute('INSERT INTO ll_chats VALUES(?,?,0) ON CONFLICT(name) DO UPDATE SET modified=excluded.modified',(name,api.now()))
+        chat_history.remember_label(c,name,'activity' if p else 'lookup')
         c.execute('insert into ll_turns(name,context,payload) values(?,?,?)',(name,query,payload))
     options=names()
- content=fences.content(c)
- turns=[historical_turn(t,privacy,content) for t, in c.execute('select payload from ll_turns where name=? order by seq',(name,))]
- # Internal aggregation keys are never needed to render or export a turn.
- for t in turns:
-    for key in ('_privacy','_content','plan'):t.pop(key,None)
- return name,options,turns
+ own=not c.in_transaction
+ if own:c.execute('BEGIN')
+ try:
+    if fences.current(c)!=privacy:raise ValueError('来源可见性已变化，请重新读取对话')
+    content_revision=fences.content(c)
+    memo={}
+    turns=[chat_history.display(chat_history.history_row(raw,privacy),seq,c,api,revision,model,memo)
+           for seq,raw in c.execute('SELECT seq,payload FROM ll_turns WHERE name=? ORDER BY seq',(name,))]
+ finally:
+    if own:c.rollback()
+ return name,options,turns,content_revision

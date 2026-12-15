@@ -31,6 +31,12 @@ enum ResearchPrivacy {
         }
         return value
     }
+    static func liveContent(matching expected:String)->Int64? {
+        try? withDB(write:false){db in
+            guard try stamp(db)==expected else{throw Failure(message:"来源可见性已变化")}
+            return try epoch(db)
+        }
+    }
     static func whilePublishing(_ expected:String, content:Int64, _ publish:()throws->Void)throws {
         try withDB(write:true){ db in
             guard sqlite3_exec(db,"BEGIN IMMEDIATE",nil,nil,nil)==SQLITE_OK else {

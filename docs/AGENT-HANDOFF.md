@@ -56,3 +56,6 @@ Use the same candidate branch, but verify the exact new head and build **0.30.0 
 
 ### CP31–CP35 intelligence candidate
 Use the exact head of `development/cp31-35-intelligence-engine`. Read [the current acceptance and risk matrix](dev/CP35-INTELLIGENCE-ACCEPTANCE.md) and the tested build receipt. The main path is now local deterministic statistics and bounded evidence selection; real new model benchmarks, long-horizon semantic conclusions, and physical upgrade/idle cases are not claimed. Do not copy real data into any lab, merge main, or release 1.0.
+
+### CP35-R1 bounded intelligence candidate
+Start at the exact branch head and [the three-chain physical checklist](dev/CP35-R1-ACCEPTANCE.md). Snapshot-scoped chat proof does not revive hidden material. Model spans are optional and read original material; a model omission is not an affirmative fact. Persisted deterministic backlog is intentionally not treated as complete. Review signed exact candidate, not Build 35002. Do not merge or publish.

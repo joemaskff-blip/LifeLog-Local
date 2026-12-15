@@ -1,6 +1,8 @@
 """Local evidence-linked L0–L4 projections. Deterministic, no model or network."""
 import datetime as dt
 import hashlib
+import importlib.util
+from pathlib import Path
 import json
 import re
 import unicodedata
@@ -213,13 +215,9 @@ def refresh(c,home,api,stats,q):
         out=write_projection(c,home,api,stats,ref)
         require(out,'该来源未公开给本机资料理解')
         return out
-    cursor=c.execute("SELECT cursor FROM ll_understanding_sweep_v1 WHERE id=1").fetchone()[0]
-    refs=[r[0] for r in c.execute("""SELECT id FROM items WHERE id>? AND kind NOT IN ('open','close','gap')
-                                   ORDER BY id LIMIT ?""",(cursor,n+1))]
-    done=len(refs)<=n
-    outputs=[write_projection(c,home,api,stats,i) for i in refs[:n]]
-    c.execute("UPDATE ll_understanding_sweep_v1 SET cursor=? WHERE id=1",('' if done else refs[n-1],))
-    return dict(scanned=len(outputs),changed=sum(bool(r and r['changed']) for r in outputs),cycle_complete=done)
+    spec=importlib.util.spec_from_file_location('_ll_understanding_queue',Path(__file__).with_name('understanding_queue.py'))
+    queue=importlib.util.module_from_spec(spec);spec.loader.exec_module(queue)
+    return queue.sweep(c,n,api.now(),lambda ident:write_projection(c,home,api,stats,ident))
 
 
 def one_alias(c,key):
