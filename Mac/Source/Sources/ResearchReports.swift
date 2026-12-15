@@ -80,7 +80,7 @@ struct LLPeriodicReport:Decodable {
         let panel=NSSavePanel()
         panel.nameFieldStringValue="LifeLog-Report-"+dayKey(last)+(json ? ".json" : ".md")
         panel.message="这份文件包含所选周期的本机统计及证据索引。请选择你愿意保存的位置。"
-        guard panel.runModal()==.OK,let target=panel.url else{return}
+        guard panel.runModal() == .OK,let target=panel.url else{return}
         let token=UUID();generation=token;busy=true
         let identity=Worker.vaultID
         Worker.queue.async {

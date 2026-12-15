@@ -38,3 +38,5 @@ See [the acceptance and rollback manual](CP30-OPERATOR-ACCEPTANCE.md), [the P0â€
 
 ### CP30 supplementary model and load evidence
 See [model measurements and limits](CP27-MODELS.md). The five-year synthetic workload has 131,472 items and 262,872 bounded query rows after raising the explicit ceiling to 320,000, with no omitted dates in that fixture; the earlier 240,000 ceiling marked 160 days unknown. Re-run `Tools/bench_cp30_dense.py`; this fixture is augmented metadata, not sustained five-year use. Separate stage verified 64 generated PNGs (5,591,868 bytes) were imported, independently backed up, restored, and still present in the original inbox. The native runner and its screenshots will be reported only after exact candidate CI passes. No physical power/thermal or iPhone claims.
+
+CP30 native integration checkpoint: exact first candidate native job ran and identified a Swift tokenization error around the save-panel enum comparison. Linux passed. This follow-up adds the required whitespace and reruns the full workflow on a new candidate head. Do not infer native success from previous runners.
