@@ -11,6 +11,12 @@ extension Worker {
         try fm.createDirectory(at:dest,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         testBase=lab.appendingPathComponent("Records")
         defer{testBase=nil;try? fm.removeItem(at:lab)}
+        // Decode fixture data using the same read-only IPC. The live dashboard
+        // separately checks its privacy receipt before displaying a snapshot.
+        func dashboard(_ payload:[String:Any])throws->LLStatistics {
+            try JSONDecoder().decode(LLStatistics.self,
+                from:call("statistics",input:JSONSerialization.data(withJSONObject:payload)))
+        }
         let cal=LLStatCalendar.fixed
         guard let first=cal.date(from:DateComponents(year:2026,month:12,day:1)) else{
             throw Failure(message:"无法创建合成数据日期")
@@ -32,7 +38,7 @@ extension Worker {
             events.append(Event("close","Books",time:t+m*60_000))
         }
         try save(events)
-        let fixture=try ResearchDashboardStore.dashboard(ResearchDashboardStore.values(from:first,through:last,category:nil,device:nil))
+        let fixture=try dashboard(ResearchDashboardStore.values(from:first,through:last,category:nil,device:nil))
         guard fixture.days.count==7,fixture.totals.observed_ms==21_480_000,fixture.coverage.days_unknown>=1,
               let ref=fixture.evidence.first(where:{$0.kind=="note"})?.refs.first,fixture.totals.events>0 else {
             throw Failure(message:"合成统计与独立标准答案不一致")
@@ -60,10 +66,10 @@ extension Worker {
         }
         let p=["mode":"source","ref":ref]
         _=try JSONDecoder().decode(MemoryRow.self,from:call("statistics",input:JSONSerialization.data(withJSONObject:p)))
-        let day=try ResearchDashboardStore.dashboard(ResearchDashboardStore.values(from:first,through:first,category:nil,device:nil))
+        let day=try dashboard(ResearchDashboardStore.values(from:first,through:first,category:nil,device:nil))
         guard day.days.count==1,day.totals.observed_ms==32*60_000 else{throw Failure(message:"合成日期下钻错误")}
         let gap=LLStatCalendar.days(first,4)
-        let empty=try ResearchDashboardStore.dashboard(ResearchDashboardStore.values(from:gap,through:gap,category:nil,device:nil))
+        let empty=try dashboard(ResearchDashboardStore.values(from:gap,through:gap,category:nil,device:nil))
         guard empty.coverage.status=="unknown" else{throw Failure(message:"未覆盖时段误报")}
         let app=NSApplication.shared
         app.setActivationPolicy(.prohibited)
@@ -88,10 +94,10 @@ extension Worker {
             host.layoutSubtreeIfNeeded()
             guard let rep=host.bitmapImageRepForCachingDisplay(in:host.bounds) else{throw Failure(message:"原生图表未渲染")}
             host.cacheDisplay(in:host.bounds,to:rep)
-            guard let png=rep.representation(using:.png,properties:[:]),png.count>8000 else{
+            guard let png=rep.representation(using:NSBitmapImageRep.FileType.png,properties:[:]),png.count>8000 else{
                 throw Failure(message:"原生 PNG 缺失或空白")
             }
-            try png.write(to:dest.appendingPathComponent(filename),options:.atomic)
+            try png.write(to:dest.appendingPathComponent(filename),options:Data.WritingOptions.atomic)
             window.contentView=nil
         }
         print("PASS · SwiftUI 合成截图、日期下钻、原件回查与未覆盖状态")
