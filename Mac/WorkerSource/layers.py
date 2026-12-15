@@ -101,13 +101,38 @@ def compile_day(doc,cache,call,checkpoint):
  return summarize(facts),chunks,key
 
 def storage(c,now):
+ """Count vault objects only. A policy match never authorizes a file operation."""
  result=[]
  for kind,days in [('image',30),('voice',90)]:
-    rows=c.execute("""SELECT o.size,MAX(i.at),MAX(i.first_seen),COUNT(*),MAX(i.flags!=''),
-        MAX(CASE WHEN m.state='done' THEN 1 ELSE 0 END)
-        FROM items i JOIN object_bytes o ON i.digest=o.digest AND i.ext=o.ext
+    rows=c.execute("""SELECT b.size,MAX(i.at),MAX(i.first_seen),
+        (SELECT COUNT(*) FROM items AS linked WHERE linked.digest=i.digest AND linked.ext=i.ext),
+        MAX(i.flags!=''),
+        MAX(m.state),MAX(o.status)
+        FROM items i LEFT JOIN object_bytes b ON i.digest=b.digest AND i.ext=b.ext
+        LEFT JOIN objects o ON i.digest=o.digest AND i.ext=o.ext
         LEFT JOIN local_media m ON m.hash=i.digest AND m.kind=i.kind
-        WHERE i.kind=? GROUP BY o.digest,o.ext""",(kind,)).fetchall()
-    candidates=[r for r in rows if max(r[1],r[2])<now-days*86400000 and r[3]==1 and not r[4] and r[5]]
-    result.append(dict(kind=LABELS[kind],days=days,count=len(rows),size=sum(r[0] for r in rows),eligible=len(candidates),bytes=sum(r[0] for r in candidates)))
+        WHERE i.kind=? AND i.digest IS NOT NULL GROUP BY i.digest,i.ext""",(kind,))
+    cutoff=now-days*86400000
+    reasons=Counter()
+    count=size=expired=eligible=estimate=0
+    for length,at,first_seen,refs,flagged,state,health in rows:
+        count+=1
+        size+=max(0,length or 0)
+        if max(at,first_seen)>=cutoff:
+            reasons['未超过保留期']+=1
+            continue
+        expired+=1
+        # Choose one primary exclusion per object so the counts reconcile.
+        if length is None or length<=0 or health!='ok':reasons['原件状态异常或未校验']+=1
+        elif refs!=1:reasons['多次引用']+=1
+        elif flagged:reasons['有审核标记']+=1
+        elif state!='done':
+            reasons[{'failed':'识别失败','no_text':'未取得文字'}.get(state,'识别未完成')]+=1
+        else:
+            eligible+=1
+            estimate+=length
+    result.append(dict(kind=LABELS[kind],days=days,count=count,size=size,eligible=eligible,bytes=estimate,
+        expired=expired,blocked=count,deleteAllowed=False,
+        gate='仅预览：未核验归档和独立备份恢复，全部禁止删除',
+        exclusions=[dict(reason=k,count=v) for k,v in sorted(reasons.items())]))
  return result

@@ -234,11 +234,65 @@ def build(c,home,api,root,d):
     data['markdown_sha256']=digest(md)
     raw=(encode(data)+'\n').encode()
     signature=digest(raw)
-    for ext,buf in [('md',md),('json',raw)]:
-        path=root/(day+'.'+ext)
-        if path.is_symlink():raise ValueError('档案路径异常')
-        if not path.exists() or path.read_bytes()!=buf:save(root,path.name,buf)
-    with c:c.execute('INSERT OR REPLACE INTO journal_index VALUES(?,?,?)',(d,VERSION,signature))
+    publish_day(c,api,root,d,day,md,raw,signature)
+
+def read_day(root,day):
+    """Do not analyze a torn pair. While publishing, retain the last readable JSON."""
+    if root.is_symlink() or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}',day):return {}
+    md=root/(day+'.md')
+    if md.is_symlink() or not md.is_file():return {}
+    try:
+        with md.open('rb') as stream:
+            h=hashlib.sha256()
+            for chunk in iter(lambda:stream.read(1<<16),b''):h.update(chunk)
+    except OSError:return {}
+    for path in (root/(day+'.json'),root/('.'+day+'.publish')):
+        doc=read_json(path)
+        if doc.get('date')==day and doc.get('markdown_sha256')==h.hexdigest():return doc
+    return {}
+
+def publish_day(c,api,root,d,day,md,raw,signature):
+    # Stage both before touching either live path. JSON goes first: Swift reads
+    # Markdown directly. A previous JSON hardlink keeps the last pair accessible
+    # even if the worker is killed between renames; journal_work forces a replay.
+    m,j,bak=root/(day+'.md'),root/(day+'.json'),root/('.'+day+'.publish')
+    staged={p:root/('.'+p.name+'.pending') for p in (m,j)}
+    with c:
+        c.execute('BEGIN IMMEDIATE')
+        if any(p.is_symlink() or (p.exists() and not p.is_file()) for p in (m,j,bak,*staged.values())):
+            raise ValueError('档案路径异常')
+        # Reserved derived-file names; never walk or recursively remove a directory.
+        for tmp in staged.values():tmp.unlink(missing_ok=True)
+        if bak.exists():
+            row=c.execute('SELECT signature FROM journal_index WHERE d=?',(d,)).fetchone()
+            if (row and digest(bak.read_bytes())==row[0] and m.exists()
+                    and read_json(bak).get('markdown_sha256')==digest(m.read_bytes())
+                    and (not j.exists() or digest(j.read_bytes())!=row[0])):
+                os.replace(bak,j)
+            else:bak.unlink()
+        changes=[(p,buf) for p,buf in [(j,raw),(m,md)] if not p.exists() or p.read_bytes()!=buf]
+        if changes:
+            try:
+                for p,buf in changes:
+                    fd=os.open(staged[p],os.O_CREAT|os.O_WRONLY|os.O_EXCL,0o600)
+                    with os.fdopen(fd,'wb') as stream:
+                        stream.write(buf);stream.flush();os.fsync(stream.fileno())
+                had_json=j.exists()
+                if changes[0][0]==j and had_json:
+                    os.link(j,bak,follow_symlinks=False)
+                    api.sync_dir(root)
+                try:
+                    for p,_ in changes:os.replace(staged[p],p)
+                except BaseException:
+                    if bak.exists():os.replace(bak,j)
+                    elif not had_json and j.exists():j.unlink()
+                    raise
+                api.sync_dir(root)
+            finally:
+                for tmp in staged.values():tmp.unlink(missing_ok=True)
+        c.execute('INSERT OR REPLACE INTO journal_index VALUES(?,?,?)',(d,VERSION,signature))
+        if bak.exists():bak.unlink()
+
 
 def run(c,home,api,args,engine=native):
     if api.available(home)<(max(256,args.reserve_mib)<<20):raise ValueError('空间不足，已暂停本地整理')
@@ -303,7 +357,7 @@ def similar(home,api,root):
     rows=[]
     for f in sorted(root.glob('????-??-??.json'),reverse=True)[:3]:
         if f.is_symlink() or f.stat().st_size>16<<20:continue
-        for item in reversed(json.loads(f.read_bytes())['extracts']):
+        for item in reversed(read_day(root,f.stem).get('extracts',[])):
             if len(item['excerpt'])>=8:rows.append(item)
             if len(rows)==32:break
         if len(rows)==32:break
@@ -335,7 +389,9 @@ def center(c,home,api,day):
         try:related=json.loads(f.read_bytes())
         except (ValueError,OSError):pass
     preview=layers.storage(c,api.now()) if 'local_media' in tables else []
+    unsupported=api.unsupported_notice(c)
     storage=dict(preview=preview,objects=api.usage(c),free=api.available(home),
+        unsupported=unsupported[0] if unsupported else 0,
         waiting=c.execute("select count(*) from files where state in ('waiting','queued')").fetchone()[0],
         invalid=c.execute("select count(*) from files where state='invalid'").fetchone()[0],
         phone=c.execute("select count(*) from items where device='iPhone'").fetchone()[0],
@@ -416,7 +472,7 @@ def read_json(path):
 def brief_status(root,day):
     dt.date.fromisoformat(day)
     if root.is_symlink():raise ValueError('档案目录异常')
-    doc=read_json(root/(day+'.json'))
+    doc=read_day(root,day)
     last=read_json(root/('Review-'+day+'.json')) or read_json(root/('AI-'+day+'.json'))
     err=read_json(root/('Review-'+day+'.error'))
     cache=read_json(root/('Steps-'+day+'.json'))
@@ -497,7 +553,7 @@ def generate(root,day,api,background):
     dest=root/('Review-'+day+'.json')
     error=root/('Review-'+day+'.error')
     steps=root/('Steps-'+day+'.json')
-    doc=read_json(root/(day+'.json'))
+    doc=read_day(root,day)
     if not doc:
         if not background:save(root,error.name,encode(dict(status='当天暂无可读档案')).encode())
         return

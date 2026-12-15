@@ -918,8 +918,14 @@ private struct Pipeline:Decodable {
     let processed,batches,coverage,unpaired:Int
  }
  let brief:Brief
- struct Preview:Decodable {let kind:String;let days,count,size,eligible,bytes:Int}
- struct Storage:Decodable {let preview:[Preview];let objects,free,waiting,invalid,phone,sites,articles:Int}
+ struct Preview:Decodable {
+    struct Exclusion:Decodable {let reason:String;let count:Int}
+    let kind:String
+    let days,count,size,eligible,bytes:Int
+    let expired:Int?
+    let exclusions:[Exclusion]?
+ }
+ struct Storage:Decodable {let preview:[Preview];let objects,free,waiting,invalid,phone,sites,articles:Int;let unsupported:Int?}
  let storage:Storage
  let modelError:Bool
 }
@@ -1132,6 +1138,9 @@ private struct ProcessingCenter:View {
             let v=d.storage
             Text("原件库 \(bytes(v.objects))   ·   当前可用 \(bytes(v.free))")
             Text("iPhone 已入库 \(v.phone) 条   ·   等待同步 \(v.waiting)   ·   格式异常 \(v.invalid)").foregroundStyle(.secondary)
+            if let skipped=v.unsupported,skipped>0 {
+                Text("有 \(skipped) 个不支持的文件，未读取内容，原件保留").font(.caption).foregroundStyle(.secondary)
+            }
             Text("Dia 网站采样 \(v.sites) 段   ·   已收正文 \(v.articles) 条").foregroundStyle(.secondary)
             if !dia.articles || dia.hosts.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
                 Text("正文采集未配置。仅对下方允许的公开站点启用。").font(.caption).foregroundStyle(.secondary)
@@ -1144,13 +1153,16 @@ private struct ProcessingCenter:View {
                 HStack{
                     VStack(alignment:.leading,spacing:4){
                         Text("\(v.kind) · \(v.count) 份 · \(bytes(v.size))")
-                        Text("记录及入库时间均超过 \(v.days) 天").font(.caption).foregroundStyle(.secondary)
+                        Text("记录与入库均超过 \(v.days) 天：\(v.expired.map { String($0) } ?? "未统计") 份").font(.caption).foregroundStyle(.secondary)
+                        if let list=v.exclusions,!list.isEmpty {
+                            Text(list.map { "\($0.reason) \($0.count)" }.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
-                    Text("\(v.eligible) 份 · \(bytes(v.bytes))").monospacedDigit()
+                    Text("仅估算 \(v.eligible) 份 · \(bytes(v.bytes))").monospacedDigit()
                 }
             }
-            Text("仅估算已识别、无标记且单次引用的原件。未校验备份，不代表可安全删除。不会移动或删除任何文件。").font(.caption).foregroundStyle(.secondary)
+            Text("只统计库内截图与录音，不含应用开关记录，也不是 iCloud 可释放空间。未核验归档和独立备份恢复，全部禁止删除。").font(.caption).foregroundStyle(.secondary)
         }
     }
  }

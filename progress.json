@@ -1,0 +1,16 @@
+{
+  "milestone": "0.13.0",
+  "checkpoint": "cloud-cp01",
+  "base": "b8e761cfc70ac2b0e3ac57d94eefe4cc2b435965",
+  "app_version_unchanged": "0.12.0",
+  "installed_version_on_user_device": null,
+  "batches": {
+    "A_local_archive": {"status":"cloud_synthetic_pass","tests":4},
+    "B_recovery": {"status":"cloud_fault_injection_pass","tests":6},
+    "C_cleanup_preview": {"status":"cloud_read_only_pass","tests":5,"deletion_enabled":false}
+  },
+  "checks": {"worker":{"passed":55,"skipped":1},"compatibility":{"passed":111,"skipped":2}},
+  "not_verified": ["swift_build_and_codesign_for_this_patch","apple_vision_ocr","apple_chinese_speech","native_idle_scheduler","macos_encrypted_backup_restore","real_mac_resource_use"],
+  "remote_update": false,
+  "real_data_used": false
+}

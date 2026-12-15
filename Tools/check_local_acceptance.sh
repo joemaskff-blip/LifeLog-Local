@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Stage only public worker sources and synthetic tests. Never open an installed vault.
+set -euo pipefail
+umask 077
+root="$(cd "$(dirname "$0")/.." && pwd -P)"
+stage="$(mktemp -d "${TMPDIR:-/tmp}/lifelog-acceptance.XXXXXXXX")"
+trap 'rm -rf -- "$stage"' EXIT
+resource="$stage/Mac/LifeLog.app/Contents/Resources"
+mkdir -p "$resource" "$stage/home" "$stage/tmp" "$stage/Mac/Source/Sources" "$stage/examples" "$stage/Mac/Assets"
+cp "$root/examples/Phone-synthetic-tone.m4a" "$stage/examples/"
+cp "$root/Mac/Source/Sources/Smoke.swift" "$stage/Mac/Source/Sources/"
+cp "$root"/Mac/WorkerSource/*.py "$root"/Mac/WorkerSource/timeline.html "$resource/"
+cp "$root"/Mac/Assets/Check.png "$resource/Check.png"
+cp "$root"/Mac/Assets/Check.png "$stage/Mac/Assets/"
+cp "$root"/Mac/test*.py "$stage/Mac/"
+python="$(command -v python3)"
+export HOME="$stage/home" TMPDIR="$stage/tmp" XDG_CACHE_HOME="$stage/home/.cache"
+unset PYTHONPATH PYTHONHOME
+cd "$stage/Mac"
+if [ "$#" -eq 0 ]; then
+  # These cases do not require model weights, Mac frameworks or Apple hardware.
+  set -- test060 test061 test070.CenterTest.test_web test070.CenterTest.test_empty \
+    test080 test090 test110 \
+    test120.ChatTest.test_grounding test120.ChatTest.test_follow \
+    test120.ChatTest.test_history test120.ChatTest.test_intents test120.ChatTest.test_malformed \
+    test120.ChatTest.test_chinese_project test120.ChatTest.test_clipped \
+    test120.ChatTest.test_no_ocr test120.ChatTest.test_reference_followup
+  for test in test013*.py; do
+    if [ -f "$test" ]; then set -- "$@" "${test%.py}"; fi
+  done
+fi
+"$python" -B -m unittest -v "$@"

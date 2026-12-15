@@ -81,6 +81,9 @@ CREATE TABLE IF NOT EXISTS scan_cache(
 """
 CONFLICT = "同名文件内容变更，版本待核"
 RECONCILE_MS = 15 * 60 * 1000
+# A slash cannot occur in a single entry name. This transient metadata row
+# stores only an aggregate, never names or bytes of unrelated inbox files.
+UNSUPPORTED_SUMMARY = "/unsupported"
 
 def logical_name(name):
     match=EVENT.fullmatch(event_name(name))
@@ -550,11 +553,22 @@ def ingest(con,home,inbox,recheck=False,limit=300,automatic=False,reserve_mib=0,
     if full:
         # Invalidate first. Interrupted enumeration must start again even with a stable mtime.
         with con:con.execute("DELETE FROM scan_cache")
+        names=[]; unsupported=0
         with os.scandir(inbox) as it:
-            names=sorted(e.name for e in it if classify(e.name)[0] or
-                         (e.name.startswith(".") and e.name.endswith(".icloud")))
+            for entry in it:
+                name=entry.name
+                if name.startswith("."):
+                    if name.endswith(".icloud"):names.append(name)
+                elif classify(name)[0]:
+                    names.append(name)
+                elif entry.is_file(follow_symlinks=False):
+                    unsupported+=1
+        names.sort()
         retry={r[0] for r in con.execute("SELECT path FROM files WHERE state!='ok'")}
         for name in retry.difference(names):con.execute("DELETE FROM files WHERE path=?",(name,))
+        if unsupported:
+            state(con,UNSUPPORTED_SUMMARY,str(unsupported),"unsupported",
+                  f"{unsupported} 个文件的名称或格式不受支持，未读取内容，原件保留")
         con.commit()
         refreshed=now()
     else:
@@ -882,6 +896,11 @@ def trading_day(con,day,**options):
         ('mt5','metatrader 5','metatrader5') LIMIT 1""",(a,b,CONFLICT)).fetchone()
     return mt5_history.day(con,a,b,seen is not None,**options)
 
+def unsupported_notice(con):
+    return con.execute("""SELECT CAST(stamp AS INTEGER),detail FROM files
+        WHERE path=? AND state='unsupported'""",(UNSUPPORTED_SUMMARY,)).fetchone()
+
+
 def report(con,home,day,q="",all_days=False,offset=0,conflicts=False):
     a,b=bounds(day)
     rows=events(con,home,day,q,all_days,101,offset,True,conflicts)
@@ -892,6 +911,10 @@ def report(con,home,day,q="",all_days=False,offset=0,conflicts=False):
     fault_sql="""SELECT (SELECT source FROM items i WHERE i.digest=o.digest AND i.ext=o.ext LIMIT 1) path,
               status state,detail FROM objects o WHERE status IN ('missing','damaged','error','format')"""
     problems=[dict(r) for r in con.execute(fault_sql+" LIMIT 50")]
+    omitted=unsupported_notice(con)
+    if omitted:
+        problems.insert(0,dict(path="收件目录",state="unsupported",detail=omitted[1]))
+        problems=problems[:50]
     reviews=[dict(r) for r in con.execute("SELECT path,item AS token FROM files WHERE state='review' ORDER BY path LIMIT 30")]
     problems.extend(dict(r) for r in con.execute("SELECT path,state,detail FROM files WHERE state IN ('waiting','queued','invalid') ORDER BY path LIMIT ?",(50-len(problems),)))
     health=audit_status(con)
@@ -904,7 +927,7 @@ def report(con,home,day,q="",all_days=False,offset=0,conflicts=False):
                 stats=[dict(device=d,app=app,elapsed=val) for (d,app),val in totals.most_common()],
                 counts=counts,issues=extra['issues'][:50],unpaired=len(extra['issues']),
                 audit=health,conflicts=conflicts,lastReceipt=string_at(latest) if latest is not None else None,
-                problems=problems,problemCount=health["faults"]+con.execute("SELECT count(*) FROM files WHERE state IN ('waiting','queued','invalid')").fetchone()[0],
+                problems=problems,problemCount=health["faults"]+(omitted[0] if omitted else 0)+con.execute("SELECT count(*) FROM files WHERE state IN ('waiting','queued','invalid')").fetchone()[0],
                 total=sum(counts.values()),latest=con.execute("SELECT max(at) FROM items").fetchone()[0])
 def duration(t):
     s=t//1000;return f"{s//3600:02}:{(s//60)%60:02}:{s%60:02}"

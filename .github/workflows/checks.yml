@@ -1,7 +1,7 @@
 name: Source checks
 on:
   push:
-    branches: [main, 'release/**']
+    branches: [main, 'release/**', 'development/**']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -19,6 +19,8 @@ jobs:
       - run: python3 -B Tests/replay.py
       - run: python3 -B Tests/mixed_day.py
       - run: node Tests/test_preview.js
+      - name: Run the current worker in a synthetic test directory
+        run: bash Tools/check_local_acceptance.sh
   mac:
     runs-on: macos-15
     timeout-minutes: 15
