@@ -1,0 +1,8 @@
+# Open issues and boundaries
+
+1. GitHub CP01 run 49482293698: Linux passed; macOS 15 compatibility job 152328500802 failed when hdiutil refused to detach the disposable encrypted store. The revised compatibility transport now makes one attempt per ownership check, with bounded retry and no force. A mocked busy device is covered; rerun real macOS CI to verify.
+2. Daily Markdown and JSON use two filesystem renames and a SQLite index; there is no single distributed atomic commit. The existing synthetic test verifies interrupted second rename and restart. Explicitly reproduce a failure after both renames but before SQLite commit; never use files without hash/index validation as a deletion signal. The retention gate requires a trusted committed index signature.
+3. Native OCR, Chinese Speech, model-backed semantic recall, sleep/wake, Apple sandbox permissions, long-run power and current Swift artifacts are not established by Linux synthetic results. Cloud GitHub macOS verifies compilation and disposable tests if a runner starts; that still does not prove user installation.
+4. Source labels and clock precision do not establish synchronized multi-device clocks. Path summaries report recorded time order or undirected association, never the origin of a user's idea.
+5. The retention evaluator does not authenticate a provided receipt by itself. A future authenticated local verifier and separately restored snapshot must establish its inputs. The current UI remains read-only and all deletion flags remain disabled.
+6. Trade context requires truthful normalized per-revision observation timestamps and one identified feed. An MT5 export or present-day OHLC by itself does not reconstruct what was known. Keep order execution absent.

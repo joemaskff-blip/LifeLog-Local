@@ -140,6 +140,8 @@ def reports(c,rows,api,guard=None):
  return sorted(keys,reverse=True)
 def run(c,home,api,args,req):
  mode=req.get('mode','')
+ if mode=='paths':
+    return module('paths').run(c,home,api,req.get('key') or args.day,extract,memory.content)
  if api.available(home)<(max(256,args.reserve_mib)<<20):raise ValueError('资料库空间不足，已暂停记忆更新')
  schema(c)
  if mode=='review':

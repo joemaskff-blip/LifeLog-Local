@@ -13,11 +13,13 @@ def pick(text,rules,fallback):
 def outline(doc):
  start=doc['period'][0];groups=[];seen={};last_image=None
  stats=Counter();topics=Counter()
+ archive_media=doc.get('media_evidence',{}).get('records',{})
  for e in sorted(doc['events'],key=lambda x:x['at']):
     k=e['kind']
     if k not in LABELS:continue
     stats['total']+=1
-    raw=doc['media'].get(e.get('media_ref'),{}).get('text') or e.get('recognized') or e.get('transcript') or e['body']
+    specific=(e.get('recognized') if k=='image' else e.get('transcript')) or ''
+    raw=(specific if specific.strip() else '') or doc['media'].get(e.get('media_ref'),{}).get('text') or e['body']
     if k=='web':raw=raw.partition('\n前台采样')[0]
     if k in ('article','web','notify'):raw=e['app']+' '+raw
     clean=' '.join(dict.fromkeys(v.strip() for v in raw.splitlines() if v.strip()))
@@ -34,8 +36,12 @@ def outline(doc):
             other,ref=last_image
             if ref['slot']==slot and 0<=t-ref['end']<=90000 and len(grams&other)>=.92*len(grams|other):old=ref
     if old is None:
-        topic=pick(clean,TOPICS,'其他')
-        tag=pick(clean,INTENTS,'想法') if k in ('voice','note') else LABELS[k]
+        media_labels=archive_media.get(e['id'],{}).get('index_labels')
+        if media_labels:
+            topic=media_labels['topic'];tag=media_labels['tag']
+        else:
+            topic=pick(clean,TOPICS,'其他')
+            tag=pick(clean,INTENTS,'想法') if k in ('voice','note') else LABELS[k]
         excerpt=clean if len(clean)<=210 else clean[:110]+' … '+clean[len(clean)//2:len(clean)//2+48]+' … '+clean[-40:]
         old=dict(slot=slot,at=t,end=t,time=clock(t),kind=k,source=LABELS[k],tag=tag,topic=topic,excerpt=excerpt,ids=[])
         groups.append(old);topics[topic]+=1

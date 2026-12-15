@@ -1,16 +1,20 @@
 {
-  "milestone": "0.13.0",
-  "checkpoint": "cloud-cp01",
+  "checkpoint": "long-cycle-cloud-cp02",
   "base": "b8e761cfc70ac2b0e3ac57d94eefe4cc2b435965",
+  "initial_remote_checkpoint": "afc8179ed778c404eabab8e5631df49622fb641c",
+  "branch": "development/0.13-local-evidence",
   "app_version_unchanged": "0.12.0",
-  "installed_version_on_user_device": null,
-  "batches": {
-    "A_local_archive": {"status":"cloud_synthetic_pass","tests":4},
-    "B_recovery": {"status":"cloud_fault_injection_pass","tests":6},
-    "C_cleanup_preview": {"status":"cloud_read_only_pass","tests":5,"deletion_enabled":false}
+  "status": {
+    "0.13": "synthetic_evidence_and_recovery_pass_native_pending",
+    "0.14": "synthetic_retrieval_pass_real_bge_pending",
+    "0.15": "read_only_paths_implemented_synthetic_pass_swift_pending",
+    "0.16": "single_feed_as_of_context_pass_no_mt5_adapter",
+    "0.17": "standalone_fail_closed_proof_pass_no_live_verifier_no_deletion",
+    "0.18": "synthetic_baseline_measured_native_soak_pending",
+    "1.0": "not_started_prerequisites_open"
   },
-  "checks": {"worker":{"passed":55,"skipped":1},"compatibility":{"passed":111,"skipped":2}},
-  "not_verified": ["swift_build_and_codesign_for_this_patch","apple_vision_ocr","apple_chinese_speech","native_idle_scheduler","macos_encrypted_backup_restore","real_mac_resource_use"],
-  "remote_update": false,
+  "tests": {"worker": {"passed": 84, "skipped": 1}, "compatibility": {"passed": 114, "skipped": 2}},
+  "deletion_enabled": false,
+  "actual_user_device_connected": false,
   "real_data_used": false
 }

@@ -4,6 +4,7 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -52,12 +53,20 @@ def checked_target(target,command,identity):
     return store
 
 def lock(root,disk):
-    if not mounted_here(root):return
-    if not belongs(root):raise ValueError("无法确认挂载卷归属，未推出任何卷")
-    try:disk(["detach",str(root/MOUNT)])
-    except ValueError as exc:
-        raise ValueError("加密卷仍在使用。请先关闭原件、预览和占用资料库的窗口，再重试退出。") from exc
-    if mounted_here(root):raise ValueError("加密卷尚未推出")
+    # A newly closed store can still be held briefly by a system helper.
+    # Retries always verify ownership again and never force a detach.
+    for delay in (0,1.0,2.0):
+        if delay:time.sleep(delay)
+        if not mounted_here(root):return
+        if not belongs(root):raise ValueError("无法确认挂载卷归属，未推出任何卷")
+        try:disk(["detach",str(root/MOUNT)])
+        except ValueError as exc:
+            if not mounted_here(root):return
+            if delay==2.0:
+                raise ValueError("加密卷仍在使用。请先关闭原件、预览和占用资料库的窗口，再重试退出。") from exc
+        else:
+            if not mounted_here(root):return
+    raise ValueError("加密卷尚未推出")
 
 def require_encrypted(image):
     # Fail closed if a plain image was substituted at the previous path.

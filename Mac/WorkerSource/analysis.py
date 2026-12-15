@@ -1,5 +1,5 @@
 """Local, deterministic journal. Input text is untrusted evidence, never commands."""
-import datetime as dt, hashlib, json, os, re, sqlite3, subprocess, tempfile, time
+import datetime as dt, fcntl, hashlib, json, os, re, sqlite3, stat, subprocess, tempfile, time
 from pathlib import Path
 from collections import Counter, defaultdict
 
@@ -7,7 +7,10 @@ import importlib.util
 _spec=importlib.util.spec_from_file_location('layers',Path(__file__).with_name('layers.py'))
 layers=importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(layers)
-VERSION=3
+_spec=importlib.util.spec_from_file_location('media_evidence', Path(__file__).with_name('media_evidence.py'))
+media_evidence=importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(media_evidence)
+VERSION=4
 DAY=86400000
 CAP={"image":64<<20,"voice":512<<20}
 def encode(v):
@@ -140,7 +143,10 @@ def summary(c,home,api,day):
     highlights=[]
     for e in details:
         if e['kind'] not in ('note','share','voice','image','article','web'):continue
-        raw=media.get(e.get('media_ref'),{}).get('text') or e.get('body','')
+        # Match the media evidence index: event-specific recognition is primary
+        # when it differs from the background extractor shared by the object.
+        specific=(e.get('recognized') if e['kind']=='image' else e.get('transcript')) or ''
+        raw=(specific if specific.strip() else '') or media.get(e.get('media_ref'),{}).get('text') or e.get('body','')
         if e['kind']=='web':
             raw=e['app']+' '+raw.partition('\n前台采样')[0]
         elif e['kind']=='article':
@@ -156,11 +162,14 @@ def summary(c,home,api,day):
       hourly_ms={str(h):api.merge_ms(p) for h,p in hours.items()},
       transitions_within_30s=[dict(device=d,previous=p,following=f,count=n) for (d,p,f),n in switches.most_common()],
       sessions=windows,pairing_issues=usage['issues'],events=items,external_endpoints=outside,media=media,trading=trade)
+    data["media_evidence"]=media_evidence.build(data)
     data["outline"]=layers.outline(data)
     return data,details
 
 def safe(s):
     return re.sub(r'([\\*`_<>\[\]#|!~])',r'\\\1',str(s)).replace('\n',' ')
+def anchor(ident):
+    return 'record-'+(ident if re.fullmatch(r'[a-f0-9-]{1,64}',ident) else digest(ident.encode()))
 def render(data,details,api):
     fmt=api.duration
     clock=lambda t:api.string_at(t)[11:19] if t<data['period'][1] else '24:00:00'
@@ -191,20 +200,34 @@ def render(data,details,api):
     if data['extracts']:
         lines+=['### 内容摘录','']
         for h in data['extracts'][:12]:
-            lines.append("- "+clock(h['at'])+"　"+api.TITLE[h['kind']]+"　"+safe(h['excerpt'])+"　"+h['id'][:12])
+            lines.append("- "+clock(h['at'])+"　"+api.TITLE[h['kind']]+"　"+safe(h['excerpt'])+"　["+h['id'][:12]+"](#"+anchor(h['id'])+")")
         lines+=['','### 原文与识别结果','']
     if not details:lines+=['这一天没有已入库的内容记录。']
     first={}
+    records=data["media_evidence"]["records"]
     for e in details:
         ref=e.get('media_ref');m=data['media'].get(ref,{})
-        lines+=['',f"### {clock(e['at'])}　{safe(e['label'])} · {safe(e['device'])}　`{e['id'][:12]}`",'']
+        lines+=['',f'<a id="{anchor(e["id"])}"></a>',
+                f"### {clock(e['at'])}　{safe(e['label'])} · {safe(e['device'])}　`{e['id'][:12]}`",'']
         if e['flags']:lines+=['时间或来源提示　'+safe(e['flags']),'']
         if ref:
+            index=records[e['id']]
             lines+=[{'done':'本机识别，未经人工校对','no_text':'未识别到文字','pending':'等待识别','failed':'识别暂不可用，已保留原件'}.get(m['status'],'未知'),'']
+            if index["time"]["estimated"]:lines+=['上述为估算的归档时间，采集时刻未知。','']
+            cues=media_evidence.overview(index)
+            if cues:lines+=['文字分类线索（待核对）　'+safe(cues),'']
+            if index["native_visual_hypotheses"]:lines+=['本地图像模型的候选标签见 JSON，未经核实。','']
+            specific=e.get('recognized') if e['kind']=='image' else e.get('transcript')
             if ref in first:
-                lines+=['与记录 `'+first[ref]+'` 共享原件。'];continue
-            first[ref]=e['id'][:12]
-        body=m.get('text') or e['body']
+                prior=first[ref];lines+=['与记录 ['+prior[:12]+'](#'+anchor(prior)+') 共享原件。','']
+                body=specific or e['body']
+            else:
+                first[ref]=e['id']
+                body=m.get('text') or e['body']
+                if specific and specific!=body:
+                    lines+=['此条记录的独立识别结果：','']+['    '+s for s in specific.splitlines()]+['','共享原件的识别结果：','']
+        else:
+            body=e['body']
         if body:lines+=['    '+s for s in body.splitlines()]
     for s in data['trading']['sources']:
         lines+=['',f"交易记录 · {safe(s['source'])} 已导入 {s['imported_deals']} 笔，"+('未确认全天覆盖。' if s['total_deals'] is None else '来源声明已覆盖全天。')]
@@ -299,6 +322,21 @@ def run(c,home,api,args,engine=native):
     root=home/'Daily'
     if root.is_symlink():raise ValueError('档案目录异常')
     root.mkdir(exist_ok=True,mode=0o700)
+    # Keep one stable inode; removing a held lock could let a waiter lock a different file.
+    fd=os.open(root/'.analysis.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_NONBLOCK,0o600)
+    try:
+        meta=os.fstat(fd)
+        if not stat.S_ISREG(meta.st_mode) or meta.st_nlink!=1:
+            raise ValueError('整理锁路径异常')
+        try:
+            fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError('本地整理正在运行，请稍后重试') from exc
+        return run_locked(c,home,api,args,engine,root)
+    finally:
+        os.close(fd)
+
+def run_locked(c,home,api,args,engine,root):
     schema(c)
     if not (root/'.initialized').exists():
         with c:c.execute("INSERT OR IGNORE INTO journal_dirty SELECT d FROM journal_index")

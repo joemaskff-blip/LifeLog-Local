@@ -1,6 +1,6 @@
 import plistlib, subprocess, sys, tempfile, unittest, uuid
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from test_worker import L
 
 V=L.vault
@@ -41,6 +41,40 @@ class Vault(unittest.TestCase):
             with self.assertRaises(ValueError):V.unlock(root,True,b'no',lambda *_:self.fail())
             with patch.object(V,'mounted_here',return_value=True),patch.object(V,'belongs',return_value=False):
                 with self.assertRaises(ValueError):V.lock(root,lambda *_:self.fail())
+
+    def test_lock_retries_transient_detach_without_force(self):
+        root=Path("synthetic-volume")
+        mounted=True
+        attempts=[]
+        def disk(args):
+            nonlocal mounted
+            attempts.append(args)
+            if len(attempts)==1:raise ValueError("temporary busy")
+            mounted=False
+        with patch.object(V,'mounted_here',side_effect=lambda _:mounted), \
+             patch.object(V,'belongs',return_value=True) as owns, patch.object(V.time,'sleep'):
+            V.lock(root,disk)
+        self.assertEqual(attempts,[["detach",str(root/V.MOUNT)]]*2)
+        self.assertEqual(owns.call_count,2)
+
+    def test_lock_stops_if_ownership_changes_or_volume_stays_busy(self):
+        root=Path("synthetic-volume")
+        disk=Mock(side_effect=ValueError("permanently busy"))
+        with patch.object(V,'mounted_here',return_value=True), patch.object(V.time,'sleep'):
+            with patch.object(V,'belongs',side_effect=[True,False]):
+                with self.assertRaisesRegex(ValueError,"归属"):V.lock(root,disk)
+            self.assertEqual(disk.call_count,1)
+            disk.reset_mock()
+            with patch.object(V,'belongs',return_value=True):
+                with self.assertRaisesRegex(ValueError,"仍在使用"):V.lock(root,disk)
+            self.assertEqual(disk.call_count,3)
+            self.assertTrue(all(c.args[0]==["detach",str(root/V.MOUNT)] for c in disk.call_args_list))
+
+    def test_live_vault_transport_issues_only_one_detach_per_ownership_check(self):
+        result=subprocess.CompletedProcess([],1,stderr=b"Resource busy")
+        with patch.object(L.sys,'platform','darwin'), patch.object(L.subprocess,'run',return_value=result) as call:
+            with self.assertRaises(ValueError):L.disk_for_live_vault(["detach","synthetic-volume"])
+        self.assertEqual(call.call_count,1)
 
     @unittest.skipUnless(sys.platform=="darwin","requires hdiutil")
     def test_encrypted_live_store(self):

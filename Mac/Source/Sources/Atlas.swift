@@ -60,16 +60,17 @@ struct Knowledge:View {
  @AtlasState private var mode="topics"; @AtlasState private var filter=""; @AtlasState private var edit=""; @AtlasState private var draft=""
  @AtlasState private var limit=30
  @AtlasState private var managing=false
- private func refresh(){store.load(log.reserve,mode,"",managing ? "管理":"")}
+ @AtlasState private var pathDate=Date()
+ private func refresh(){store.load(log.reserve,mode,mode=="paths" ? dayKey(pathDate):"",managing ? "管理":"")}
  private var tools:some View {
    VStack(alignment:.leading,spacing:12){
      HStack {
        Text("长期记忆").font(.title3.bold())
        Spacer()
        if store.busy || original.busy {ProgressView().controlSize(.small)}
-       Button("刷新"){refresh();original.load(log.reserve,mode:"status")}
+       Button("刷新"){refresh();if mode != "paths" {original.load(log.reserve,mode:"status")}}
      }
-     if let d=store.data {
+     if mode != "paths",let d=store.data {
        Text("\(d.count) 条有效记忆   ·   可用 \(d.free) MiB   ·   Qwen "+(d.model ? "已就绪":"待安装")).foregroundStyle(.secondary)
      }
      if let r=original.result {
@@ -117,9 +118,15 @@ struct Knowledge:View {
    VStack(alignment:.leading,spacing:14){
      DisclosureGroup("索引与后台任务"){tools}
      Picker("视图",selection:$mode){
-       Text("主题关联").tag("topics");Text("记忆管理").tag("cards");Text("每日 · 周报 · 月报").tag("period")
+       Text("主题关联").tag("topics");Text("记忆管理").tag("cards");Text("每日 · 周报 · 月报").tag("period");Text("信息路径").tag("paths")
      }.pickerStyle(.segmented).labelsHidden().onChange(of:mode){_,_ in limit=30;filter="";edit="";store.data=nil;refresh()}
      if mode=="cards" {Text("隐藏和排除会同时停止后续检索与洞察。恢复后使用原始内容。已有对话保留当时的回答。").font(.caption).foregroundStyle(.secondary);Toggle("显示已隐藏和已排除的记忆",isOn:$managing).onChange(of:managing){_,_ in refresh()}}
+     if mode=="paths" {
+       DatePicker("信息路径（北京时间）",selection:$pathDate,displayedComponents:.date)
+         .environment(\.timeZone,china)
+         .onChange(of:pathDate){_,_ in store.data=nil;refresh()}
+       Text("回查当天及前一天的证据，关联不等于因果。").font(.caption).foregroundStyle(.secondary)
+     }
      if mode=="period",let d=store.data,!d.options.isEmpty {
        Picker("档案",selection:Binding(get:{d.key},set:{store.load(log.reserve,mode,$0)})){
          ForEach(d.options,id:\.self){Text($0)}
@@ -130,7 +137,7 @@ struct Knowledge:View {
      if !store.error.isEmpty || !original.error.isEmpty {Text(store.error+original.error).foregroundColor(.orange);Button("重试"){refresh()}}
      if let d=store.data {
        let items=d.blocks.filter{filter.isEmpty || ($0.title+$0.text).localizedCaseInsensitiveContains(filter)}
-       Text("\(d.count) 条记忆  ·  \(items.count) 项   自动归类仅供参考").font(.callout).foregroundStyle(.secondary)
+       Text(mode=="paths" ? "\(d.count) 条可回查关联":"\(d.count) 条记忆  ·  \(items.count) 项   自动归类仅供参考").font(.callout).foregroundStyle(.secondary)
        LazyVStack(spacing:12){
          ForEach(0..<min(items.count,limit),id:\.self){i in card(items[i])}
          if items.count>limit {Button("显示更多"){limit+=30}}

@@ -1085,11 +1085,11 @@ def secret_input():
         raise ValueError("口令需为 12 至 1024 个 UTF-8 字节，不能含空字符")
     return raw+b"\0"
 
-def disk_image(args,secret=None):
+def disk_image(args,secret=None,*,retry_detach=True):
     if sys.platform!="darwin":raise ValueError("加密镜像需要 macOS")
     # No shell, no password in argv, environment, logging or saved preferences.
     op=args[0]
-    for delay in (0,0.5,1.5):
+    for delay in ((0,) if op=="detach" and not retry_detach else (0,0.5,1.5)):
         if delay:time.sleep(delay)
         result=subprocess.run(["/usr/bin/hdiutil",*args],input=secret if secret else b"",
                               env=dict(os.environ,LC_ALL="C"),stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
@@ -1109,6 +1109,10 @@ def disk_image(args,secret=None):
         break
     if op=="detach":reason="镜像未卸载，请在访达推出 LifeLog Backup"
     raise ValueError(f"{reason} (hdiutil {op} {result.returncode})")
+
+def disk_for_live_vault(args,secret=None):
+    # vault.lock owns retries and revalidates volume ownership before each attempt.
+    return disk_image(args,secret,retry_detach=False)
 
 @contextlib.contextmanager
 def mounted(image,secret):
@@ -1148,9 +1152,9 @@ def run(args):
     if args.cmd in ("vault-open","vault-create","vault-lock"):
         root=Path(args.home).absolute()
         if args.cmd=="vault-lock":
-            vault.lock(root,disk_image)
+            vault.lock(root,disk_for_live_vault)
             return {"locked":True}
-        return vault.unlock(root,args.cmd=="vault-create",secret_input(),disk_image)
+        return vault.unlock(root,args.cmd=="vault-create",secret_input(),disk_for_live_vault)
     if args.vault_id:
         target=Path(args.home).absolute()
         store=vault.checked_target(target,args.cmd,args.vault_id)

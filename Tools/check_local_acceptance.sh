@@ -13,6 +13,7 @@ cp "$root"/Mac/WorkerSource/*.py "$root"/Mac/WorkerSource/timeline.html "$resour
 cp "$root"/Mac/Assets/Check.png "$resource/Check.png"
 cp "$root"/Mac/Assets/Check.png "$stage/Mac/Assets/"
 cp "$root"/Mac/test*.py "$stage/Mac/"
+ln -s "$resource" "$stage/Mac/WorkerSource"
 python="$(command -v python3)"
 export HOME="$stage/home" TMPDIR="$stage/tmp" XDG_CACHE_HOME="$stage/home/.cache"
 unset PYTHONPATH PYTHONHOME
@@ -25,7 +26,7 @@ if [ "$#" -eq 0 ]; then
     test120.ChatTest.test_history test120.ChatTest.test_intents test120.ChatTest.test_malformed \
     test120.ChatTest.test_chinese_project test120.ChatTest.test_clipped \
     test120.ChatTest.test_no_ocr test120.ChatTest.test_reference_followup
-  for test in test013*.py; do
+  for test in test013*.py test140*.py test150*.py test160*.py test170*.py; do
     if [ -f "$test" ]; then set -- "$@" "${test%.py}"; fi
   done
 fi

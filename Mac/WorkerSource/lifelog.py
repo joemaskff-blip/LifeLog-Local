@@ -1218,12 +1218,29 @@ def run(args):
     home=Path(args.home).expanduser().resolve()
     inbox=Path(args.inbox).expanduser().resolve() if args.inbox else None
     if inbox and (nested(home,inbox) or nested(inbox,home)):raise ValueError("数据库和收件目录不能相互包含")
+    request=None
+    if args.cmd=="memory":
+        request={} if args.auto or args.item else json.load(sys.stdin)
+        if request.get("atlas") and request.get("mode")=="paths":
+            # The path view is evidence-only. Bypass database() so a read
+            # never creates a vault, migrates the DB, or writes Atlas caches.
+            dbpath=home/"LifeLog.sqlite3"
+            if os.path.lexists(home/"INCOMPLETE") or dbpath.is_symlink() or not dbpath.is_file():
+                raise ValueError("资料库未就绪，无法只读回查")
+            with contextlib.closing(sqlite3.connect(dbpath.as_uri()+"?mode=ro",uri=True,timeout=2)) as con:
+                con.row_factory=sqlite3.Row
+                con.execute("PRAGMA trusted_schema=OFF")
+                con.execute("PRAGMA query_only=ON")
+                if con.execute("PRAGMA user_version").fetchone()[0]!=3:
+                    raise ValueError("当前资料库版本不支持只读回查")
+                spec=importlib.util.spec_from_file_location("_atlas",Path(__file__).with_name("atlas.py"))
+                atlas=importlib.util.module_from_spec(spec);spec.loader.exec_module(atlas)
+                return atlas.run(con,home,sys.modules[__name__],args,request)
     with database(home) as con:
         if args.cmd=="memory":
             spec=importlib.util.spec_from_file_location("_memory",Path(__file__).with_name("memory.py"))
             module=importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-            request={} if args.auto or args.item else json.load(sys.stdin)
             if args.auto:
                 args.guard=module.idle_guard()
                 args.guard()

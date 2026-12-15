@@ -177,10 +177,18 @@ def visual(con,entries):
 def run(con,home,api,args,request):
  entries=api.events(con,home,args.day,all_days=True,memory_only=not args.item,item_id=args.item)
  visual(con,entries)
+ has_reviews=con.execute("select 1 from sqlite_master where name='ll_review'").fetchone() is not None
  if args.item:
     if not entries:raise ValueError('当前资料库中找不到该记录')
     e=entries[0];result=detail(home,api,e)
-    result['nearby']=[dict(id=i,title=api.string_at(at)[11:19]+' · '+api.TITLE.get(kind,kind)+' '+app) for i,at,kind,app in con.execute('select id,at,kind,app from items where at between ? and ? and id!=? order by abs(at-?) limit 8',(e['at']-900000,e['at']+900000,e['id'],e['at']))]
+    # Discovery through an evidence card follows the same review visibility as search;
+    # explicit detail by ID is still available to review/manage the original record.
+    sql='select id,at,kind,app from items where at between ? and ? and id!=?'
+    if has_reviews:
+        sql+=" and not exists (select 1 from ll_review r where r.id=items.id and r.state in ('隐藏','排除'))"
+    sql+=' order by abs(at-?),id limit 8'
+    result['nearby']=[dict(id=i,title=api.string_at(at)[11:19]+' · '+api.TITLE.get(kind,kind)+' '+app)
+                      for i,at,kind,app in con.execute(sql,(e['at']-900000,e['at']+900000,e['id'],e['at']))]
     if e['kind']=='article':
         line=e['body'].split('\n')[0]
         if re.fullmatch('https://'+re.escape(e['app'])+r'/[A-Za-z0-9_./-]*',line):result['url']=line
@@ -192,7 +200,7 @@ def run(con,home,api,args,request):
  devices=[d for d in ('iphone','mac') if not literal and re.search(r'(?<![a-z])'+d+r'(?![a-z])',q)]
  for d in devices:q=q.replace(d,'').strip(' 的');filters+=' · '+d
  reviews={}
- if con.execute("select 1 from sqlite_master where name='ll_review'").fetchone():reviews={i:(s,t) for i,s,t in con.execute('select * from ll_review')}
+ if has_reviews:reviews={i:(s,t) for i,s,t in con.execute('select * from ll_review')}
  allowed={k for src in source.split('+') for k in SOURCES.get(src,())}
  for e in entries:
     if getattr(args,'guard',None) and len(parts)%128==0:args.guard()

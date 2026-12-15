@@ -30,3 +30,7 @@ The public source passed the Swift smoke checks, 49 Python regression tests and 
 - Mac/WorkerSource is copied into the app by Mac/Start.command. Edit the source and rebuild. lifelog.py provides IPC and vault operations, memory.py handles BGE and lexical search, atlas.py handles cards, reports and chats, analysis.py and layers.py handle offline inference and daily archives.
 - SQLite user_version remains 3. Additive ll_* tables store derived memories, corrections, reports and chats. The vector cache is rebuildable. Older builds do not honor new exclusions. Never migrate a live vault during tests.
 - Answers use checked excerpts. Vision tags complement OCR. Topic, person and pending-plan labels are heuristic. Priorities include retrieval quality, multi-turn scope, actual permissions, interruption recovery and reducing whole-library scans. No full image embeddings or guaranteed task completion inference.
+
+## Long-cycle candidate branch
+
+The version and release commit at the top of this document describe the published app, not the development branch head. Resume from the verified head of `development/0.13-local-evidence` or the latest checksummed candidate archive. Start at [PROGRESS](dev/PROGRESS.md), review [known issues](dev/KNOWN-ISSUES.md), reproduce with `bash Tools/check_local_acceptance.sh`, and consult [the native checklist](dev/REAL-DEVICE-ACCEPTANCE.md). Do not ask for private source records or read a live vault.

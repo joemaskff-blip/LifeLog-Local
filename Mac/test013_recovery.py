@@ -124,4 +124,46 @@ with api.database(home) as c:proc.run(c,home,api,argparse.Namespace(day=None,res
             self.assertEqual(self.runjob(lambda *_:dict(text='合成识别结果'))['ready'],1)
         self.assertEqual(before,self.snapshot())
 
+    def test_second_worker_cannot_steal_live_claim(self):
+        import select
+        self.seed()
+        script = """
+from test060 import api,proc,Path
+import argparse,sys
+home=Path(sys.argv[1]); publish=proc.publish_day
+def barrier(*args):
+    print('snapshot ready',flush=True)
+    if sys.stdin.readline().strip()!='go': raise RuntimeError('barrier not released')
+    return publish(*args)
+proc.publish_day=barrier
+with api.database(home) as con:
+    proc.run(con,home,api,argparse.Namespace(day='2026-12-14',restart=False,reserve_mib=0))
+"""
+        command=[sys.executable,'-IB',api.__file__,'analyze','--home',str(self.home),'--day',DAY]
+        with subprocess.Popen([sys.executable,'-B','-c',script,str(self.home)],stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) as worker:
+            try:
+                self.assertTrue(select.select([worker.stdout],[],[],10)[0], 'snapshot barrier not reached')
+                self.assertEqual(worker.stdout.readline().strip(),'snapshot ready')
+                self.assertEqual(self.c.execute('SELECT count(*) FROM journal_work').fetchone()[0],1)
+                self.add('note_20261214_120000_000.txt','合成样本：另一个进程期间写入')
+                self.ingest()
+                self.originals=self.snapshot()
+                blocked=subprocess.run(command,capture_output=True,text=True,timeout=10)
+                self.assertEqual(blocked.returncode,1,blocked.stdout)
+                self.assertIn('本地整理正在运行',blocked.stderr)
+                self.assertEqual(self.c.execute('SELECT count(*) FROM journal_work').fetchone()[0],1)
+                self.assertEqual(self.old,self.read_pair(1))
+                _,err=worker.communicate(input='go\n',timeout=10)
+                self.assertEqual(worker.returncode,0,err)
+            finally:
+                if worker.poll() is None:
+                    worker.kill();worker.communicate()
+        self.read_pair(2)
+        for _ in range(3):
+            subprocess.run(command,check=True,capture_output=True,timeout=10)
+            self.read_pair(3)
+            self.assertEqual(self.snapshot(),self.originals)
+        self.assertFalse(self.c.execute('SELECT 1 FROM journal_work').fetchone())
+
 if __name__ == '__main__':unittest.main()
