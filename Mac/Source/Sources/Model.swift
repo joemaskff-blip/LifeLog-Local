@@ -283,6 +283,14 @@ final class Journal: NSObject, ObservableObject {
         if !record(actions) {pending.append(contentsOf:actions)}
     }
     var blockers = Set<String>()
+    // This exception is only for existing records. Capture, Dia and Voice
+    // continue to require an empty blocker set.
+    static func permitsStoredWork(_ flags:Set<String>, optedIn:Bool) -> Bool {
+        flags.isEmpty || (optedIn && flags.isSubset(of:["lock","screen"]))
+    }
+    var canProcessStored:Bool {
+        Self.permitsStoredWork(blockers, optedIn:UserDefaults.standard.bool(forKey:"backgroundUnderstandingOptIn"))
+    }
     var lastScan = Date.distantPast, day = dayKey(Date())
     var timer: Timer?
     func start() {
@@ -315,7 +323,9 @@ final class Journal: NSObject, ObservableObject {
         case NSWorkspace.sessionDidBecomeActiveNotification: blockers.remove("session")
         default: break
         }
-        if !blockers.isEmpty { Task { @MainActor in BackgroundUnderstanding.shared.suspend() } }
+        if !canProcessStored || n.name == Notification.Name("com.apple.screenIsUnlocked") {
+            Task { @MainActor in BackgroundUnderstanding.shared.suspend() }
+        }
         reconcile()
     }
     func reconcile() {

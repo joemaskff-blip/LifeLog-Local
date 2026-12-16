@@ -501,7 +501,7 @@ def _read_child(child,verified):
             verified()
             remaining=deadline-time.monotonic()
             if remaining<=0:raise Cancelled('bounded_cpu_timeout')
-            if not poll.select(min(remaining,.7)):continue
+            if not poll.select(min(remaining,.25)):continue
             chunk=os.read(child.stdout.fileno(),8193-len(data))
             if not chunk:break
             data.extend(chunk)
@@ -510,7 +510,7 @@ def _read_child(child,verified):
         verified()
         remaining=deadline-time.monotonic()
         if remaining<=0:raise Cancelled('bounded_cpu_timeout')
-        try:child.wait(timeout=min(remaining,.7))
+        try:child.wait(timeout=min(remaining,.25))
         except subprocess.TimeoutExpired:pass
     return bytes(data)
 

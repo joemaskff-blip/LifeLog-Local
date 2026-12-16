@@ -62,14 +62,14 @@ def schema(c,visibility=None):
         c.execute('INSERT OR IGNORE INTO journal_dirty SELECT DISTINCT (at+28800000)/86400000 FROM mt5_deals EXCEPT SELECT d FROM journal_index')
     c.commit()
 
-def native(api,home,row):
+def native(api,home,row,runner=subprocess.run):
     typ=row['kind']
     if row['ext'] not in ('.m4a','.png','.jpg','.jpeg','.heic','.heif','.webp'):raise ValueError('extension')
     helper=Path(api.__file__).resolve().parents[1]/'MacOS'/'LifeLog'
     with tempfile.TemporaryDirectory(dir=home,prefix='LocalAnalysis-') as folder:
         src=Path(folder)/('source'+row['ext'])
         api.check_object(home,row['digest'],row['ext'],src,max_bytes=CAP[typ],structure=True)
-        r=subprocess.run([str(helper),'--extract-'+typ,str(src)],stdin=subprocess.DEVNULL,
+        r=runner([str(helper),'--extract-'+typ,str(src)],stdin=subprocess.DEVNULL,
           stderr=subprocess.DEVNULL,stdout=subprocess.PIPE,timeout=45 if typ=='image' else 150)
         if r.returncode: raise ValueError({3:'size_limit',4:'model_unavailable'}.get(r.returncode,'engine_error'))
         if len(r.stdout)>12000000: raise ValueError('size_limit')
@@ -92,6 +92,7 @@ def extract(c,home,api,engine):
     try:
         data=engine(api,home,row)
         state='done' if data['text'].strip() else 'no_text'
+    except InterruptedError:raise
     except (ValueError,OSError,RuntimeError,subprocess.TimeoutExpired,api.RecognitionFailure) as e:
         problem=str(e)
         if problem not in ('size_limit','model_unavailable','engine_error'):
@@ -410,6 +411,15 @@ def run(c,home,api,args,engine=native):
         os.close(fd)
 
 def run_locked(c,home,api,args,engine,root):
+    runner=subprocess.run
+    guard=None
+    if getattr(args,"auto",False):
+        from functools import partial
+        mem=api.research_worker("memory")
+        guard=mem.idle_guard()
+        guard()
+        runner=partial(mem.idle_run,guard=guard)
+        if engine is native:engine=partial(native,runner=runner)
     schema(c,api.visibility_module())
     if not (root/'.initialized').exists():
         with c:c.execute("INSERT OR IGNORE INTO journal_dirty SELECT d FROM journal_index")
@@ -426,6 +436,7 @@ def run_locked(c,home,api,args,engine,root):
     order=[r[0] for r in c.execute('SELECT d FROM journal_dirty ORDER BY d=? DESC,d ASC LIMIT 6',(today,))]
     if args.day:order=[n]
     for d in order:
+        if guard:guard()
         # Claim before snapshot. A concurrent import re-adds the day.
         with c:
             c.execute('INSERT OR IGNORE INTO journal_work VALUES(?)',(d,))
@@ -437,7 +448,8 @@ def run_locked(c,home,api,args,engine,root):
             with c:c.execute('INSERT OR IGNORE INTO journal_dirty VALUES(?)',(d,))
             raise
     if getattr(args,"similar",False) and not due(c,api.now()):
-        try:similar(home,api,root)
+        try:similar(home,api,root,runner)
+        except InterruptedError:raise
         except (OSError,ValueError,KeyError,subprocess.SubprocessError):
             save(root,'Related.error',b'unavailable')
         else:
@@ -462,7 +474,7 @@ def sites(rows):
         if match and 0<int(match[1])<=72000:totals[e['app']]+=int(match[1])
     return [dict(host=k,ms=v) for k,v in totals.most_common()]
 
-def similar(home,api,root):
+def similar(home,api,root,runner=subprocess.run):
     path=root/'Related.json'
     if path.is_symlink():return
     rows=[]
@@ -482,7 +494,7 @@ def similar(home,api,root):
     pairs=[]
     if len(rows)>=2:
         helper=Path(api.__file__).resolve().parents[1]/'MacOS'/'LifeLog'
-        result=subprocess.run([str(helper),'--similar'],input=encode([r['excerpt'] for r in rows]).encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15,check=True)
+        result=runner([str(helper),'--similar'],input=encode([r['excerpt'] for r in rows]).encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15,check=True)
         for i,j,score in json.loads(result.stdout):
             pairs.append(dict(first=rows[i],second=rows[j],score=score))
     save(root,path.name,encode(dict(key=key,count=len(rows),at=api.string_at(api.now()),pairs=pairs)).encode())
@@ -672,7 +684,7 @@ def _infer_locked(root,facts,background):
         idle=ctypes.CDLL('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics').CGEventSourceSecondsSinceLastEventType
         idle.restype=ctypes.c_double
         idle.argtypes=[ctypes.c_int,ctypes.c_uint32]
-        if idle(0,0xffffffff)<90:raise InterruptedError()
+        if min(idle(0,0xffffffff),idle(1,0xffffffff))<90:raise InterruptedError()
     raw=encode(facts).replace('<','＜').replace('>','＞')
     instruction=("请用一两句中文概括这一时段的具体内容，保持原意，最多100字。" if 'stage' in facts else "请用三句中文回顾这一天，优先写个人随记和口述中的事实与计划，再概括主要活动。最多180字。")
     if 'parts' in facts:instruction='将以下时段短文按先后顺序合并为一段简洁的日记。只保留已有的事件和计划，每个事件只写一次，不加时间、评价或任何新内容。'
@@ -708,7 +720,7 @@ def _infer_locked(root,facts,background):
                     try:
                         buf=child.communicate(timeout=1)[0];break
                     except subprocess.TimeoutExpired:
-                        if idle and idle(0,0xffffffff)<30:raise InterruptedError()
+                        if idle and min(idle(0,0xffffffff),idle(1,0xffffffff))<30:raise InterruptedError()
                 else:raise TimeoutError()
             finally:
                 if child.poll() is None:child.kill();child.wait()

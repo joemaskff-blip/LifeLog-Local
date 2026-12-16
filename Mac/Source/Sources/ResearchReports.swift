@@ -187,7 +187,7 @@ struct LLPeriodicReport:Decodable {
         let identity=Worker.vaultID
         if session != identity {session=identity;next = .distantPast;nextCache = .distantPast;nextKnowledge = .distantPast}
         guard identity != nil,!log.paused,!log.busy,!Archive.shared.busy,!BackgroundUnderstanding.shared.busy,
-              log.blockers.isEmpty,MemoryStore.active==0,
+              log.canProcessStored,MemoryStore.active==0,
               !active,Date()>=next,LifeLogIdleSeconds()>=125,
               !ProcessInfo.processInfo.isLowPowerModeEnabled,
               ProcessInfo.processInfo.thermalState == .nominal else{return}

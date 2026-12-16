@@ -120,7 +120,7 @@ MODEL_KINDS=('note','image','voice','article','share')
 MODEL_KINDS_SQL="('note','image','voice','article','share')"
 MODEL_RETRY_MS=60_000
 MODEL_LEASE_MS=10*60_000  # one claim; next launch can recover sooner under the process lock
-MODEL_SEED=32
+MODEL_SEED=512
 MODEL_MAX_PAGES=4096
 MODEL_MAX_OFFSET=10_000_000
 
@@ -174,14 +174,20 @@ def model_seed(c):
     # Inspect a bounded number of physical rows even in an activity-heavy
     # corpus, then filter kinds. Don't scan for 32 matches across years.
     rows=c.execute("SELECT id,kind FROM items WHERE id>? ORDER BY id LIMIT ?",(cur,MODEL_SEED+1)).fetchall()
+    # Skip sparse activity runs quickly, but bound writes for dense archives.
+    consumed=0
+    eligible=0
     for ref,kind in rows[:MODEL_SEED]:
+        consumed+=1
         if kind not in MODEL_KINDS:continue
         c.execute(f"""INSERT INTO {MODEL_TABLE}(ref,kind,first_seq,last_seq) VALUES(?,?,0,0)
                   ON CONFLICT(ref) DO UPDATE SET offset=0,pages=0,missing=0,due=0,
                     attempts=0,state='pending',reason='',owner='' WHERE state<>'pending'""",(ref,kind))
-    done=len(rows)<=MODEL_SEED
+        eligible+=1
+        if eligible>=32:break
+    done=consumed==len(rows)
     c.execute(f"UPDATE {MODEL_META} SET cursor=?,seeded=? WHERE id=1",
-              ('' if done else rows[MODEL_SEED-1][0],int(done)))
+              ('' if done else rows[consumed-1][0],int(done)))
     return done
 
 

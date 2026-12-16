@@ -67,17 +67,17 @@ struct ArchiveInfo:Decodable {
    guard MemoryStore.active==0,enabled,!busy,!BackgroundUnderstanding.shared.busy,!log.paused,Worker.vaultID != nil,
          day != nil || retry || manual || Date()>=next else{return}
    let cool=ProcessInfo.processInfo.thermalState == .nominal && !ProcessInfo.processInfo.isLowPowerModeEnabled
-   if !manual && !retry && day==nil && (!cool || !log.blockers.isEmpty || LifeLogIdleSeconds()<90) {
+   if !manual && !retry && day==nil && (!cool || !log.canProcessStored || LifeLogIdleSeconds()<90) {
       status="等待空闲与正常温度";next=Date().addingTimeInterval(10);return
    }
    let idle=LifeLogIdleSeconds()>=90 && Date().timeIntervalSince(lastSemantic)>=900
-   let match=semantic && cool && (manual || idle) && log.blockers.isEmpty && day==nil
+   let match=semantic && cool && (manual || idle) && log.canProcessStored && day==nil
    if match {lastSemantic=Date()}
    var extra=[String]()
    if let summary {
       guard cool else {status="低电量模式或温度偏高，暂缓总结";return}
       extra=["--summary-day",summary]
-   } else if autoBrief && cool && !manual && !retry && day==nil && log.blockers.isEmpty && LifeLogIdleSeconds()>=120 {
+   } else if autoBrief && cool && !manual && !retry && day==nil && log.canProcessStored && LifeLogIdleSeconds()>=120 {
       let now=Date()
       if let resumeDay {
          extra=["--summary-day",resumeDay,"--idle-summary"]
@@ -89,14 +89,14 @@ struct ArchiveInfo:Decodable {
          extra=["--summary-day",dayKey(now),"--idle-summary"]
       }
    }
-   let index=cool && !manual && !retry && day==nil && extra.isEmpty && log.blockers.isEmpty
+   let index=cool && !manual && !retry && day==nil && extra.isEmpty && log.canProcessStored
        && !UserDefaults.standard.bool(forKey:"memoryOff") && Date().timeIntervalSince(lastIndex)>180
        && MemoryStore.active==0 && LifeLogIdleSeconds()>=120
    let reserve=String(log.reserve)
    if index {lastIndex=Date()}
    let requestedDay=extra.dropFirst().first
    generating = !extra.isEmpty
-   let args=extra+["--reserve-mib",String(log.reserve)]+(day.map{["--day",$0]} ?? [])+(retry ? ["--restart"]:[])+(match ? ["--similar"]:[])
+   let args=(manual || retry || day != nil ? [] : ["--auto"])+extra+["--reserve-mib",String(log.reserve)]+(day.map{["--day",$0]} ?? [])+(retry ? ["--restart"]:[])+(match ? ["--similar"]:[])
    busy=true
    DispatchQueue.global(qos:.utility).async {
      let info=try? JSONDecoder().decode(ArchiveInfo.self,from:Worker.call("analyze",args))

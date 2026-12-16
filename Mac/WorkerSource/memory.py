@@ -124,9 +124,33 @@ def idle_guard():
  idle.restype=ctypes.c_double
  idle.argtypes=[ctypes.c_int,ctypes.c_uint32]
  def check():
-    if idle(0,0xffffffff)<30:raise InterruptedError('已让出资源')
+    if min(idle(0,0xffffffff),idle(1,0xffffffff))<30:raise InterruptedError('已让出资源')
+ check.idle_process=True
  return check
-def embed(texts):
+
+def idle_run(command,*,guard,timeout,input=None,check=False,**options):
+ if guard is None:
+    return subprocess.run(command,input=input,timeout=timeout,check=check,**options)
+ guard()
+ from concurrent.futures import ThreadPoolExecutor,wait
+ if input is not None:options['stdin']=subprocess.PIPE
+ # communicate must own the whole pipe exchange, including partial writes.
+ with subprocess.Popen(command,**options) as child, ThreadPoolExecutor(max_workers=1) as io:
+    try:
+        operation=io.submit(child.communicate,input,timeout=timeout)
+        while not wait([operation],timeout=.25).done:guard()
+        out,err=operation.result()
+    finally:
+        if child.poll() is None:child.kill();child.wait()
+ result=subprocess.CompletedProcess(command,child.returncode,out,err)
+ if check:result.check_returncode()
+ return result
+
+def embed_chunk(texts,guard):
+ if getattr(guard,'idle_process',False) is True:return embed(texts,guard=guard)
+ return embed(texts)
+
+def embed(texts,guard=None):
  if not texts:return []
  vocab={w:i for i,w in enumerate((MODEL/'vocab.txt').read_text().split('\n'))}
  encoded=[tokens(t,vocab) for t in texts]
@@ -134,7 +158,7 @@ def embed(texts):
  # ORT can initialize native telemetry before its Python API can opt out.
  # The production helper must inherit the explicit disable flag from launch.
  child_env=dict(os.environ,ORT_DISABLE_TELEMETRY='1')
- r=subprocess.run(['/usr/bin/nice','-n','12',str(MODEL/'Embed'),str(MODEL/'model.onnx')],input=payload.encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=20,check=True,env=child_env)
+ r=idle_run(['/usr/bin/nice','-n','12',str(MODEL/'Embed'),str(MODEL/'model.onnx')],input=payload.encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=20,check=True,env=child_env,guard=guard)
  if len(r.stdout)!=SIZE*len(texts):raise ValueError('向量长度异常')
  result=[r.stdout[i:i+SIZE] for i in range(0,len(r.stdout),SIZE)]
  if any(not valid_vector(v) for v in result):raise ValueError('本地向量无效')
@@ -260,7 +284,7 @@ def index(home,parts,query,batch,reserve,available,candidates=None,guard=None,to
             for pos in range(0,len(todo),6):
                 guard()
                 chunk=todo[pos:pos+6]
-                data=embed([parts[k] for k in chunk])
+                data=embed_chunk([parts[k] for k in chunk],guard)
                 with db:db.executemany('INSERT OR REPLACE INTO vectors VALUES(?,?)',zip(chunk,data))
                 known.update(chunk)
             todo=[]
@@ -323,7 +347,7 @@ def rebuild_step(home,parts,batch,reserve,available,guard=None,start=False):
         for pos in range(0,len(todo),6 if guard else max(1,batch)):
             chunk=todo[pos:pos+(6 if guard else batch)]
             if guard:guard()
-            data=embed([parts[k] for k in chunk])
+            data=embed_chunk([parts[k] for k in chunk],guard)
             if len(data)!=len(chunk) or any(len(v)!=SIZE or
                     not all(math.isfinite(x) for x in vector(v)) or
                     sum(x*x for x in vector(v))<1e-12 for v in data):

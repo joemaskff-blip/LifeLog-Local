@@ -3,6 +3,12 @@ import Foundation
 extension Worker {
     // Exercise the signed app's own resources and Codable protocol without touching user data.
     static func smokeTest() throws {
+        for flags in [Set<String>(),["lock"],["screen"],["screen","lock"],["sleep"],["session","lock"],["sleep","screen"],["unknown"]] {
+            guard Journal.permitsStoredWork(flags,optedIn:false)==flags.isEmpty,
+                  Journal.permitsStoredWork(flags,optedIn:true)==flags.isDisjoint(with:["sleep","session","unknown"])
+            else {throw Failure(message:"离屏整理范围错误")}
+        }
+        print("PASS · 锁屏、息屏、睡眠、会话隔离与退出授权")
         let paragraph=String(repeating:"网页上的长段文字用于验证新闻提取结果。",count:8)
         guard Article.link(URL(string:"https://news.example.org/story?utm=123#part")!)=="https://news.example.org/story",
               Article.link(URL(string:"https://news.example.org/path?token=secret")!)==nil,

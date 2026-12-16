@@ -69,7 +69,7 @@ import SwiftUI
         if leaseFD >= 0 {_ = Darwin.close(leaseFD);leaseFD = -1}
     }
 
-    /// Immediate revocation on sleep/screen lock, without waiting for next tick.
+    /// Revoke on system sleep, session change, pause or unlock.
     func suspend() {
         if busy { status="正在暂缓，本轮未写入的段落下次从检查点重试" }
         stop()
@@ -77,7 +77,7 @@ import SwiftUI
 
     private func allowed(_ log:Journal,identity:String) -> Bool {
         enabled && Archive.shared.enabled && !Archive.shared.busy && !log.paused &&
-        !LocalReportSchedule.shared.isBusy && !log.busy && log.blockers.isEmpty && Worker.vaultID==identity &&
+        !LocalReportSchedule.shared.isBusy && !log.busy && log.canProcessStored && Worker.vaultID==identity &&
         LifeLogIdleSeconds()>=120 && pressureOK && MemoryStore.active==0 &&
         !ProcessInfo.processInfo.isLowPowerModeEnabled && ProcessInfo.processInfo.thermalState == .nominal
     }
@@ -96,7 +96,10 @@ import SwiftUI
         guard let identity=current,enabled else{return}
         startPressureMonitor()
         guard allowed(log,identity:identity) else {
-            if busy {stop()}
+            if busy {suspend()}
+            else if !log.canProcessStored || log.paused {status="已暂停，等待恢复"}
+            else if LifeLogIdleSeconds()<120 {status="等待空闲两分钟"}
+            else {status="等待其他整理任务完成或系统资源恢复"}
             return
         }
         guard !busy,Date()>=next else{return}
@@ -112,7 +115,7 @@ import SwiftUI
         busy=true;retry=false;status="正在检查或理解一段原文"
         let generation=consentRevision
         monitoredJournal=log
-        let chosen=Timer(timeInterval:2,repeats:true) { [weak self] _ in
+        let chosen=Timer(timeInterval:0.5,repeats:true) { [weak self] _ in
             Task {@MainActor in
                 guard let self,self.lease==file else{return}
                 guard let log=self.monitoredJournal else{self.stop();return}
@@ -123,7 +126,7 @@ import SwiftUI
                 }
             }
         }
-        chosen.tolerance=0.4
+        chosen.tolerance=0.1
         monitor=chosen
         RunLoop.main.add(chosen,forMode:.common)
         Self.queue.async {
@@ -160,7 +163,7 @@ struct BackgroundUnderstandingSettings: View {
     var body:some View {
         VStack(alignment:.leading,spacing:8) {
             Toggle("空闲时在本机自动理解已入库资料",isOn:$task.enabled)
-            Text("默认关闭。开启后只处理可见、已准许入库的随记、语音与截图，不会上网下载模型；原文照常保留。")
+            Text("空闲两分钟后分批理解已入库的随记、语音和截图。开启后，锁屏或息屏时仍可整理已解锁资料库。恢复操作时让出资源，系统睡眠时暂停。不会自动下载模型。")
                 .font(.caption).foregroundStyle(.secondary)
             if task.enabled {
                 Toggle("也理解已授权保存的网页与分享正文",isOn:$task.includeWeb)
