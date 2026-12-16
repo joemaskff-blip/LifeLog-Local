@@ -46,7 +46,7 @@ class MemoryTest(unittest.TestCase):
     self.assertEqual(self.search(auto=True)['ready'],24)
     self.assertEqual(self.search(auto=True)['ready'],31)
     with patch.object(m,'embed',wraps=m.embed) as call:
-        self.search(auto=True);call.assert_called_once_with([])
+        self.assertEqual(self.search(auto=True)["ready"],31);call.assert_not_called()
     self.c.execute("UPDATE items SET body='新内容'")
     self.assertEqual(self.search('片段编号')['count'],0)
  def test_literal(self):

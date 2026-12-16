@@ -1,57 +1,65 @@
 {
-  "checkpoint": "CP15-core-integration",
-  "base": "146ead7019b0c246858f10f640899989e94ba6e5",
-  "branch": "development/cp15-core-integration",
-  "app_version_unchanged": "0.12.0",
-  "tested": {
-    "linux_worker_pass": 142,
-    "linux_worker_skip": 1,
-    "linux_compat_pass": 114,
-    "linux_compat_skip": 2
-  },
-  "stages": {
-    "CP11": "real_BGE_320_synthetic_with_160_held_out_and_remaining_false_matches",
-    "CP12": "synthetic_read_only_counts_and_Swift_status_entry",
-    "CP13": "private_tunnel_contract_and_mock_provider_append_only_Notion",
-    "CP14": "read_only_collector_source_and_synthetic_receiver_no_terminal_compilation",
-    "CP15": "cloud_source_candidate_exact_Mac_CI_not_inferred"
-  },
-  "real_data_used": false,
-  "live_accounts_used": false,
-  "delete_enabled": false,
-  "order_execution": false,
-  "formal_release": false,
-  "active_candidate": {
-    "branch": "development/cp16-20-product-candidate",
-    "base_cp15": "03dc143e99de011bbe885dee5912a32c252fe4b0",
-    "cp16_remote_path_checkpoint": "e5c707191e56603b458123789df79586b9a31bf7",
-    "verification": "docs/dev/CP20-PRODUCT-ACCEPTANCE.md",
-    "published_formal_release": false,
-    "real_device_verified": false,
-    "cloud_models": {
-      "bge_held_out": 512,
-      "qwen_scope": "small CPU diagnostics, primarily refusals and citations"
+  "checkpoint": "CP40-R2",
+  "base": "e07b9bc7bc3b8afb41c44447004013fc5529797f",
+  "branch": "development/cp40-r2-stability",
+  "version": "0.40.0",
+  "build": 40003,
+  "notes": "docs/dev/CP40-R2.md",
+  "archived_handoff": {
+    "checkpoint": "CP15-core-integration",
+    "base": "146ead7019b0c246858f10f640899989e94ba6e5",
+    "branch": "development/cp15-core-integration",
+    "app_version_unchanged": "0.12.0",
+    "tested": {
+      "linux_worker_pass": 142,
+      "linux_worker_skip": 1,
+      "linux_compat_pass": 114,
+      "linux_compat_skip": 2
     },
-    "ci": "required_on_exact_remote_head"
-  },
-  "research_candidate": {
-    "base": "db4994ccc5bb071451212198113a6e9c5e9be0c2",
-    "branch": "development/cp21-25-research-engine",
-    "matrix": "docs/dev/CP25-PRODUCT-ACCEPTANCE.md",
+    "stages": {
+      "CP11": "real_BGE_320_synthetic_with_160_held_out_and_remaining_false_matches",
+      "CP12": "synthetic_read_only_counts_and_Swift_status_entry",
+      "CP13": "private_tunnel_contract_and_mock_provider_append_only_Notion",
+      "CP14": "read_only_collector_source_and_synthetic_receiver_no_terminal_compilation",
+      "CP15": "cloud_source_candidate_exact_Mac_CI_not_inferred"
+    },
+    "real_data_used": false,
+    "live_accounts_used": false,
+    "delete_enabled": false,
+    "order_execution": false,
     "formal_release": false,
-    "user_device_verified": false
-  },
-  "final_candidate": {
-    "branch": "development/cp26-30-final-candidate",
-    "base_cp25": "7b4f462fefe070b205d45d4c174bd5b0292d7f8f",
-    "bundle_version": "0.30.0",
-    "bundle_build": 30001,
-    "release": false,
-    "real_device_verified": false,
-    "matrix": "docs/dev/CAPABILITY-MATRIX.json",
-    "defects": "docs/dev/CP30-DEFECTS.md",
-    "operator_manual": "docs/dev/CP30-OPERATOR-ACCEPTANCE.md",
-    "model_evidence": "docs/dev/CP27-MODELS.md",
-    "ci": "verify exact branch SHA and run; no 1.0 release"
+    "active_candidate": {
+      "branch": "development/cp16-20-product-candidate",
+      "base_cp15": "03dc143e99de011bbe885dee5912a32c252fe4b0",
+      "cp16_remote_path_checkpoint": "e5c707191e56603b458123789df79586b9a31bf7",
+      "verification": "docs/dev/CP20-PRODUCT-ACCEPTANCE.md",
+      "published_formal_release": false,
+      "real_device_verified": false,
+      "cloud_models": {
+        "bge_held_out": 512,
+        "qwen_scope": "small CPU diagnostics, primarily refusals and citations"
+      },
+      "ci": "required_on_exact_remote_head"
+    },
+    "research_candidate": {
+      "base": "db4994ccc5bb071451212198113a6e9c5e9be0c2",
+      "branch": "development/cp21-25-research-engine",
+      "matrix": "docs/dev/CP25-PRODUCT-ACCEPTANCE.md",
+      "formal_release": false,
+      "user_device_verified": false
+    },
+    "final_candidate": {
+      "branch": "development/cp26-30-final-candidate",
+      "base_cp25": "7b4f462fefe070b205d45d4c174bd5b0292d7f8f",
+      "bundle_version": "0.30.0",
+      "bundle_build": 30001,
+      "release": false,
+      "real_device_verified": false,
+      "matrix": "docs/dev/CAPABILITY-MATRIX.json",
+      "defects": "docs/dev/CP30-DEFECTS.md",
+      "operator_manual": "docs/dev/CP30-OPERATOR-ACCEPTANCE.md",
+      "model_evidence": "docs/dev/CP27-MODELS.md",
+      "ci": "verify exact branch SHA and run; no 1.0 release"
+    }
   }
 }

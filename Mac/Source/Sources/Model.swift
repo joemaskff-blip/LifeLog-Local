@@ -346,7 +346,7 @@ final class Journal: NSObject, ObservableObject {
         if !busy {refresh(scan:!paused && !inbox.isEmpty)}
     }
     func tick() {
-        Task { @MainActor in Archive.shared.step(self); await VoiceSync.shared.scan() }
+        Task { @MainActor in Archive.shared.step(self); await VoiceSync.shared.scanIfDue() }
         Task { @MainActor in TradingReviewStore.shared.step(paused:self.paused);LocalReportSchedule.shared.step(self);BackgroundUnderstanding.shared.step(self) }
         reconcile()
         if busy {return}

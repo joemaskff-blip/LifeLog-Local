@@ -26,11 +26,12 @@ def run(args):
     sys.path.insert(0,str(args.tree.resolve()/'Mac'))
     from cp17_offline_linux import block_network
     import bench140_bge_linux as cpu
-    block_network()
+    mac=sys.platform=='darwin'
+    if not mac:block_network()
     sys.addaudithook(cpu.forbid_network)
     import bench_cp11 as b
     import bench_cp17 as s17
-    cpu.runtime()
+    if not mac:cpu.runtime()
     api,memory=b.api,b.memory
     if args.suite in ('cp17','dev'):
         held=args.suite=='cp17'
@@ -71,8 +72,16 @@ def run(args):
 
     clock=api.bounds(day)[0]+21*3_600_000
     with tempfile.TemporaryDirectory(prefix='lifelog-cp40r1-real-bge-') as p:
-        root=Path(p);b.attach(args.model_dir.resolve(),root);home=root/'isolated-synthetic'
-        with (patch.object(memory,'MODEL',root),patch.object(api,'now',return_value=clock),
+        root=Path(p)
+        if mac:
+            for name,expected in cpu.HASHES.items():
+                if cpu.sha(args.model_dir/name)!=expected:raise ValueError(name)
+            target=args.model_dir.resolve()
+        else:
+            b.attach(args.model_dir.resolve(),root)
+            target=root
+        home=root/'isolated-synthetic'
+        with (patch.object(memory,'MODEL',target),patch.object(api,'now',return_value=clock),
               patch.object(b.base,'CLOCK',clock),api.database(home) as c):
             materials=corpus(c,home)
             # Generate the real vectors once, in bounded Linux helper calls.
@@ -96,9 +105,9 @@ def run(args):
             e2e=b.run_cases(c,home,materials,sample,.44,True,.42)['overall']
     return dict(suite=args.suite,version=b.cpu.REVISION,fixture_sha256=fixture_sha,
                 source_sha256=hashlib.sha256(Path(memory.__file__).read_bytes()).hexdigest(),
-                linux='x86_64 Linux seccomp CPU only; macOS native helper not measured',
+                platform='macOS native Embed' if mac else 'x86_64 Linux seccomp CPU only; macOS native helper not measured',
                 model_sha256=cpu.HASHES,elapsed_ms=round(elapsed,2),corpus=counts,vectors=len(warm),
-                helper_peak_rss_kib=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,
+                helper_peak_rss_kib=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss//(1024 if mac else 1),
                 e2e_sample=e2e,**result)
 
 if __name__=='__main__':

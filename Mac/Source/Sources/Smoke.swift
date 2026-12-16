@@ -34,6 +34,15 @@ extension Worker {
         let root = fm.temporaryDirectory.appendingPathComponent("LifeLog-test-" + UUID().uuidString)
         try fm.createDirectory(at: root, withIntermediateDirectories: false)
         defer { testBase = nil; try? fm.removeItem(at:root) }
+        let stamp="20261201_000000_001"
+        try storeRecording(Data([1]),root,stamp)
+        try storeRecording(Data([2]),root,stamp)
+        try storeRecording(Data([2]),root,stamp)
+        guard try Data(contentsOf:root.appendingPathComponent("voice_"+stamp+".m4a")) == Data([1]),
+              try Data(contentsOf:root.appendingPathComponent("voice_"+stamp+"-1.m4a")) == Data([2]),
+              !fm.fileExists(atPath:root.appendingPathComponent("voice_"+stamp+"-2.m4a").path)
+        else {throw Failure(message:"同时间录音冲突或重试重复")}
+        print("PASS · 同毫秒录音并存及中断重试")
         testBase = root.appendingPathComponent("Store")
         let phone = root.appendingPathComponent("Phone")
         try fm.createDirectory(at:phone,withIntermediateDirectories:false)

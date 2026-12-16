@@ -160,6 +160,11 @@ def candidates(root):
         yield root / NAME, None
         hits = 0
         for name in sorted(os.listdir(fd)):
+            if re.fullmatch(r'LifeLog(?: (?:copy|副本|[0-9]{1,4})|\s*\([0-9]{1,4}\))\.app',name,re.I):
+                hits+=1
+                if hits>48:raise Refused("历史安装位置过多，只显示前 48 项。")
+                yield root / name, 'readonly'
+                continue
             match = LEGACY.fullmatch(name)
             if not match:
                 continue
@@ -181,6 +186,12 @@ def inspect(keep, user_apps, current, running):
         warnings.add("请从 /Applications/LifeLog.app 启动后再管理旧版。")
     for root in (keep.parent, user_apps):
         try:
+            for old in (root / 'LifeLogVoice.app',root / 'LifeLogVoice-1.0/LifeLogVoice.app'):
+                try:
+                    with directory(old):
+                        warnings.add("发现独立语音程序路径 "+str(old)+"。同步已内置，请退出旧程序并核对登录项，保留录音和配置。")
+                except (FileNotFoundError,NotADirectoryError):pass
+                except (Refused,OSError):warnings.add("旧语音目录无法核实，已跳过。")
             for app, hint in candidates(root):
                 try:
                     v, b, number, valid = metadata(app)
@@ -195,6 +206,8 @@ def inspect(keep, user_apps, current, running):
                     reason = "推荐保留 · 标准位置"
                 elif live:
                     reason = "正在运行，请先正常退出"
+                elif hint=='readonly':
+                    reason = "疑似 Finder 副本，仅供核对，请先检查登录项与 Dock"
                 elif not valid or (hint and hint != v):
                     reason = "结构或版本与位置不符，只读展示"
                 elif not keep_seal or number >= keep_seal[0]:
@@ -282,6 +295,7 @@ def quiet():
     if size <= 0 or buf.value != os.fsencode(KEEP / "Contents/MacOS/LifeLog"):
         return False
     for flags, query, expected in (("-x", "LifeLog", {str(os.getppid())}),
+                                    ("-x", "LifeLogVoice", set()),
                                     ("-f", r"[.]app/Contents/Resources/lifelog[.]py", set())):
         check = subprocess.run(["/usr/bin/pgrep", "-U", str(os.getuid()), flags, query],
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=3)

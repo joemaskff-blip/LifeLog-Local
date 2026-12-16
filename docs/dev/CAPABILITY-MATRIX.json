@@ -24,7 +24,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Phone/iCloud and real macOS permissions not accepted.",
       "device_acceptance": "Phone/iCloud and real macOS permissions not accepted.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 10,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Phone/iCloud and real macOS permissions not accepted."
+      }
     },
     {
       "stage": "CP02",
@@ -45,7 +50,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Installed-delete behavior not evaluated; no automatic cleanup enabled.",
       "device_acceptance": "Installed-delete behavior not evaluated; no automatic cleanup enabled.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 9,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Installed-delete behavior not evaluated; no automatic cleanup enabled."
+      }
     },
     {
       "stage": "CP03",
@@ -64,7 +74,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Disk pressure on real filesystem and unattended kill recovery need independent validation.",
       "device_acceptance": "Disk pressure on real filesystem and unattended kill recovery need independent validation.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 8,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Disk pressure on real filesystem and unattended kill recovery need independent validation."
+      }
     },
     {
       "stage": "CP04",
@@ -84,7 +99,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Synthetic, not personal realism; native resource testing pending.",
       "device_acceptance": "Synthetic, not personal realism; native resource testing pending.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 9,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Synthetic, not personal realism; native resource testing pending."
+      }
     },
     {
       "stage": "CP05",
@@ -103,7 +123,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Not proof of attention or causality; clock alignment needs validation.",
       "device_acceptance": "Not proof of attention or causality; clock alignment needs validation.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 6,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Not proof of attention or causality; clock alignment needs validation."
+      }
     },
     {
       "stage": "CP06",
@@ -123,7 +148,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "No complete live lifecycle/R/P&L or native terminal evidence.",
       "device_acceptance": "No complete live lifecycle/R/P&L or native terminal evidence.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 6,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "No complete live lifecycle/R/P&L or native terminal evidence."
+      }
     },
     {
       "stage": "CP07",
@@ -143,7 +173,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Real-device rollback and storage failure acceptance remain.",
       "device_acceptance": "Real-device rollback and storage failure acceptance remain.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 8,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Real-device rollback and storage failure acceptance remain."
+      }
     },
     {
       "stage": "CP08",
@@ -163,7 +198,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Benchmarks are accelerated metadata or small-media fixtures, not real sustained workloads.",
       "device_acceptance": "Benchmarks are accelerated metadata or small-media fixtures, not real sustained workloads.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 3,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Benchmarks are accelerated metadata or small-media fixtures, not real sustained workloads."
+      }
     },
     {
       "stage": "CP09",
@@ -182,7 +222,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Not a production live connection.",
       "device_acceptance": "Not a production live connection.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 6,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Not a production live connection."
+      }
     },
     {
       "stage": "CP10",
@@ -202,7 +247,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Ad-hoc signature, not notarized app or real-device acceptance.",
       "device_acceptance": "Ad-hoc signature, not notarized app or real-device acceptance.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 1,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Ad-hoc signature, not notarized app or real-device acceptance."
+      }
     },
     {
       "stage": "CP11",
@@ -223,7 +273,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Reject and quality metrics only bounded by verified corpus/model.",
       "device_acceptance": "Reject and quality metrics only bounded by verified corpus/model.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 11,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Reject and quality metrics only bounded by verified corpus/model."
+      }
     },
     {
       "stage": "CP12",
@@ -242,7 +297,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Real Mac governance and deployment still need independent acceptance.",
       "device_acceptance": "Real Mac governance and deployment still need independent acceptance.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 11,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Real Mac governance and deployment still need independent acceptance."
+      }
     },
     {
       "stage": "CP13",
@@ -263,7 +323,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "No real external tenant or iPhone connection.",
       "device_acceptance": "No real external tenant or iPhone connection.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 15,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "No real external tenant or iPhone connection."
+      }
     },
     {
       "stage": "CP14",
@@ -283,7 +348,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "MetaEditor and demo terminal not tested. No order execution.",
       "device_acceptance": "MetaEditor and demo terminal not tested. No order execution.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 7,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "MetaEditor and demo terminal not tested. No order execution."
+      }
     },
     {
       "stage": "CP15",
@@ -303,7 +373,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Historical CP15 Mac failure is not a later pass; see CP16.",
       "device_acceptance": "Historical CP15 Mac failure is not a later pass; see CP16.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 1,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Historical CP15 Mac failure is not a later pass; see CP16."
+      }
     },
     {
       "stage": "CP16",
@@ -323,7 +398,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Known temporary-path false denial fixed; hardware and unattended deployment separate.",
       "device_acceptance": "Known temporary-path false denial fixed; hardware and unattended deployment separate.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 11,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Known temporary-path false denial fixed; hardware and unattended deployment separate."
+      }
     },
     {
       "stage": "CP17",
@@ -344,7 +424,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "CP20 held-out 71.55% precision and 96.21% recall; do not infer user-corpus reliability.",
       "device_acceptance": "CP20 held-out 71.55% precision and 96.21% recall; do not infer user-corpus reliability.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 7,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "CP20 held-out 71.55% precision and 96.21% recall; do not infer user-corpus reliability."
+      }
     },
     {
       "stage": "CP18",
@@ -365,7 +450,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Typed projection CLI-only; live administration and Data tenancy unverified.",
       "device_acceptance": "Typed projection CLI-only; live administration and Data tenancy unverified.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 7,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Typed projection CLI-only; live administration and Data tenancy unverified."
+      }
     },
     {
       "stage": "CP19",
@@ -387,7 +477,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Complete SL/TP events, commissions, swaps, R/P&L and native deployment remain.",
       "device_acceptance": "Complete SL/TP events, commissions, swaps, R/P&L and native deployment remain.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 15,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Complete SL/TP events, commissions, swaps, R/P&L and native deployment remain."
+      }
     },
     {
       "stage": "CP20",
@@ -407,7 +502,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Physical test and release approval remain separate.",
       "device_acceptance": "Physical test and release approval remain separate.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 1,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Physical test and release approval remain separate."
+      }
     },
     {
       "stage": "CP21",
@@ -426,7 +526,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Fixed UTC+08, app roles do not infer intent, coverage never equated to complete day.",
       "device_acceptance": "Fixed UTC+08, app roles do not infer intent, coverage never equated to complete day.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 9,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Fixed UTC+08, app roles do not infer intent, coverage never equated to complete day."
+      }
     },
     {
       "stage": "CP22",
@@ -446,7 +551,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Native scheduling, deeper histories and report completeness need device acceptance.",
       "device_acceptance": "Native scheduling, deeper histories and report completeness need device acceptance.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 3,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Native scheduling, deeper histories and report completeness need device acceptance."
+      }
     },
     {
       "stage": "CP23",
@@ -466,7 +576,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Native runner original screenshots; human hardware and full UI accessibility testing open.",
       "device_acceptance": "Native runner original screenshots; human hardware and full UI accessibility testing open.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 3,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Native runner original screenshots; human hardware and full UI accessibility testing open."
+      }
     },
     {
       "stage": "CP24",
@@ -485,7 +600,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Not automatic ChatGPT Data/Notion, no actual external tenant access.",
       "device_acceptance": "Not automatic ChatGPT Data/Notion, no actual external tenant access.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 8,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Not automatic ChatGPT Data/Notion, no actual external tenant access."
+      }
     },
     {
       "stage": "CP25",
@@ -505,7 +625,12 @@
       "ci": "CP25 exact combined baseline; see root baseline_ci",
       "known_defect": "Adherence, psychological state and causality not inferred; no automatic intervention.",
       "device_acceptance": "Adherence, psychological state and causality not inferred; no automatic intervention.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 10,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Adherence, psychological state and causality not inferred; no automatic intervention."
+      }
     },
     {
       "stage": "CP26",
@@ -524,7 +649,12 @@
       "test_status": "linked test entry, not a green assertion",
       "ci": "exact candidate CI receipt for built HEAD",
       "known_defect": "Reviewed in source; no device was used.",
-      "device_acceptance": "Reviewed in source; no device was used."
+      "device_acceptance": "Reviewed in source; no device was used.",
+      "r2_review": {
+        "matched_worker_cases": 0,
+        "scope": "独立验证项，按专项证据核对",
+        "remaining": "Reviewed in source; no device was used."
+      }
     },
     {
       "stage": "CP27",
@@ -543,7 +673,12 @@
       "test_status": "linked test entry, not a green assertion",
       "ci": "exact candidate CI receipt for built HEAD",
       "known_defect": "Held-out precision below 85%; Mac resources, real OCR and voice remain unverified.",
-      "device_acceptance": "Held-out precision below 85%; Mac resources, real OCR and voice remain unverified."
+      "device_acceptance": "Held-out precision below 85%; Mac resources, real OCR and voice remain unverified.",
+      "r2_review": {
+        "matched_worker_cases": 6,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Held-out precision below 85%; Mac resources, real OCR and voice remain unverified."
+      }
     },
     {
       "stage": "CP28",
@@ -562,7 +697,12 @@
       "test_status": "linked test entry, not a green assertion",
       "ci": "exact candidate CI receipt for built HEAD",
       "known_defect": "Real unattended schedule, report export and UI revocation require a physical test.",
-      "device_acceptance": "Real unattended schedule, report export and UI revocation require a physical test."
+      "device_acceptance": "Real unattended schedule, report export and UI revocation require a physical test.",
+      "r2_review": {
+        "matched_worker_cases": 9,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Real unattended schedule, report export and UI revocation require a physical test."
+      }
     },
     {
       "stage": "CP29",
@@ -581,7 +721,12 @@
       "test_status": "linked test entry, not a green assertion",
       "ci": "exact candidate CI receipt for built HEAD",
       "known_defect": "Physical sleep and restore under low disk space remain unverified.",
-      "device_acceptance": "Physical sleep and restore under low disk space remain unverified."
+      "device_acceptance": "Physical sleep and restore under low disk space remain unverified.",
+      "r2_review": {
+        "matched_worker_cases": 1,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Physical sleep and restore under low disk space remain unverified."
+      }
     },
     {
       "stage": "CP30",
@@ -600,7 +745,12 @@
       "test_status": "linked test entry, not a green assertion",
       "ci": "exact candidate CI receipt for built HEAD",
       "known_defect": "GitHub macOS runner is not a physical device; ad-hoc signed, not notarized.",
-      "device_acceptance": "GitHub macOS runner is not a physical device; ad-hoc signed, not notarized."
+      "device_acceptance": "GitHub macOS runner is not a physical device; ad-hoc signed, not notarized.",
+      "r2_review": {
+        "matched_worker_cases": 0,
+        "scope": "独立验证项，按专项证据核对",
+        "remaining": "GitHub macOS runner is not a physical device; ad-hoc signed, not notarized."
+      }
     },
     {
       "stage": "CP30-R1",
@@ -619,7 +769,12 @@
       "test_status": "linked test entry, not a green assertion",
       "ci": "exact candidate CI receipt for built HEAD",
       "known_defect": "See CP30-R1-ACCEPTANCE; exact CI/installation evidence emitted only for its own SHA.",
-      "device_acceptance": "See CP30-R1-ACCEPTANCE; exact CI/installation evidence emitted only for its own SHA."
+      "device_acceptance": "See CP30-R1-ACCEPTANCE; exact CI/installation evidence emitted only for its own SHA.",
+      "r2_review": {
+        "matched_worker_cases": 0,
+        "scope": "独立验证项，按专项证据核对",
+        "remaining": "See CP30-R1-ACCEPTANCE; exact CI/installation evidence emitted only for its own SHA."
+      }
     },
     {
       "stage": "CP31",
@@ -641,7 +796,12 @@
       "ci": "use exact candidate receipt",
       "known_defect": "Stats and witnesses work without a model; trading/research ask channels not wired.",
       "device_acceptance": "Stats and witnesses work without a model; trading/research ask channels not wired.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 9,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Stats and witnesses work without a model; trading/research ask channels not wired."
+      }
     },
     {
       "stage": "CP32",
@@ -660,7 +820,12 @@
       "ci": "use exact candidate receipt",
       "known_defect": "Full extraction paging and deterministic cues only; real model CP35 extraction not measured.",
       "device_acceptance": "Full extraction paging and deterministic cues only; real model CP35 extraction not measured.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 8,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Full extraction paging and deterministic cues only; real model CP35 extraction not measured."
+      }
     },
     {
       "stage": "CP33",
@@ -680,7 +845,12 @@
       "ci": "use exact candidate receipt",
       "known_defect": "No new BGE holdout results or automatic belief-evolution claim.",
       "device_acceptance": "No new BGE holdout results or automatic belief-evolution claim.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 8,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "No new BGE holdout results or automatic belief-evolution claim."
+      }
     },
     {
       "stage": "CP34",
@@ -703,7 +873,12 @@
       "ci": "use exact candidate receipt",
       "known_defect": "Physical upgrade, idle resource use and larger dashboard modes unverified.",
       "device_acceptance": "Physical upgrade, idle resource use and larger dashboard modes unverified.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 4,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Physical upgrade, idle resource use and larger dashboard modes unverified."
+      }
     },
     {
       "stage": "CP35",
@@ -725,7 +900,12 @@
       "ci": "use exact candidate receipt",
       "known_defect": "Observational windows only; independent review and hardware required.",
       "device_acceptance": "Observational windows only; independent review and hardware required.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 6,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Observational windows only; independent review and hardware required."
+      }
     },
     {
       "stage": "CP35-R1",
@@ -753,7 +933,12 @@
       "ci": "exact candidate metadata in CI artifact",
       "known_defect": "New model can omit evidence; reliable long-text understanding remains partial; large historical backlog not exhausted.",
       "device_acceptance": "Native signed CI and physical device validation are different. Test three workflows in CP35-R1-ACCEPTANCE.md.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 25,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Native signed CI and physical device validation are different. Test three workflows in CP35-R1-ACCEPTANCE.md."
+      }
     },
     {
       "stage": "CP35-R2",
@@ -784,7 +969,12 @@
         "Tests/test_bundle_python.py",
         "Tests/test_candidate_package.py"
       ],
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 19,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "On an authorized device, quit and lock, drag/rewrite the canonical application, reopen and confirm prior records, verify stale Dock/login shortcuts only if previously present."
+      }
     },
     {
       "stage": "CP36",
@@ -803,7 +993,12 @@
         "Mac/test361_cp36_models.py"
       ],
       "test_status": "See exact test/evaluation reports; distinguish synthetic, real-model, native and real-device outcomes",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 3,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Use one model at a time, check speed and memory on controlled device"
+      }
     },
     {
       "stage": "CP37",
@@ -822,7 +1017,12 @@
         "Mac/test370_background_understanding.py"
       ],
       "test_status": "See exact test/evaluation reports; distinguish synthetic, real-model, native and real-device outcomes",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 7,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Use allowed inputs, validate automatic collection→understanding, resource, restart and cancellation"
+      }
     },
     {
       "stage": "CP38",
@@ -841,7 +1041,12 @@
         "Mac/test380_dialogue.py"
       ],
       "test_status": "See exact test/evaluation reports; distinguish synthetic, real-model, native and real-device outcomes",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 7,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Compare meaningful personal questions with their underlying evidence; opt-in materials only"
+      }
     },
     {
       "stage": "CP39",
@@ -860,7 +1065,12 @@
         "Mac/test360_activity_scopes.py"
       ],
       "test_status": "See exact test/evaluation reports; distinguish synthetic, real-model, native and real-device outcomes",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 4,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Ask the same app question with explicit matching device/date and compare sidebar"
+      }
     },
     {
       "stage": "CP40",
@@ -879,7 +1089,12 @@
         "Mac/test361_cp40_statistics_cursor.py"
       ],
       "test_status": "See exact test/evaluation reports; distinguish synthetic, real-model, native and real-device outcomes",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 4,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Check ordinary long-running, sleep/wake and actual Mac resources; no destructive restore to real vault"
+      }
     },
     {
       "stage": "CP40-R1",
@@ -910,7 +1125,12 @@
         "Mac/test401_grounded_relations.py"
       ],
       "test_status": "See exact model receipts and native verification; some features only synthetic or partially evaluated.",
-      "device_verified": false
+      "device_verified": false,
+      "r2_review": {
+        "matched_worker_cases": 35,
+        "scope": "对应测试模块已回归，模型用例另行复测",
+        "remaining": "Install and restore state, source-visible model workflow, foreground-vs-background pressure test and evidence lookup on the actual Mac."
+      }
     }
   ],
   "candidate_evidence": "CI builds bind each row to GITHUB_SHA and Actions URL in CAPABILITY-EVIDENCE.json; confirm all actual job conclusions separately.",
@@ -930,7 +1150,8 @@
       ],
       "device_acceptance": "Exact native CI plus isolated physical unlock/backup/restore.",
       "device_verified": false,
-      "ci": "exact candidate receipt; pending absent evidence"
+      "ci": "exact candidate receipt; pending absent evidence",
+      "r2_report": "docs/dev/CP40-R2.md"
     },
     {
       "capability": "R1-02",
@@ -949,7 +1170,8 @@
       ],
       "device_acceptance": "Exercise open evidence and save-panel races during lock, switch, hide, correction and sleep.",
       "device_verified": false,
-      "ci": "exact candidate receipt; pending absent evidence"
+      "ci": "exact candidate receipt; pending absent evidence",
+      "r2_report": "docs/dev/CP40-R2.md"
     },
     {
       "capability": "R1-03",
@@ -965,7 +1187,8 @@
       ],
       "device_acceptance": "Check both formats and calendar boundaries in a running app.",
       "device_verified": false,
-      "ci": "exact candidate receipt; pending absent evidence"
+      "ci": "exact candidate receipt; pending absent evidence",
+      "r2_report": "docs/dev/CP40-R2.md"
     },
     {
       "capability": "R1-04",
@@ -981,7 +1204,8 @@
       ],
       "device_acceptance": "Exercise partial results, archive indexing, backlog, retry, idle resources after installing.",
       "device_verified": false,
-      "ci": "exact candidate receipt; pending absent evidence"
+      "ci": "exact candidate receipt; pending absent evidence",
+      "r2_report": "docs/dev/CP40-R2.md"
     },
     {
       "capability": "R1-05",
@@ -997,7 +1221,8 @@
       ],
       "device_acceptance": "Verify three build results, signatures, hashes, then run separate hardware acceptance.",
       "device_verified": false,
-      "ci": "exact candidate receipt; pending absent evidence"
+      "ci": "exact candidate receipt; pending absent evidence",
+      "r2_report": "docs/dev/CP40-R2.md"
     }
   ],
   "known_unimplemented": [
@@ -1043,5 +1268,12 @@
       "current_boundary": "passive partial observations; no live account or order execution",
       "device_verified": false
     }
-  ]
+  ],
+  "r2_review": {
+    "version": "0.40.0",
+    "build": 40003,
+    "base": "e07b9bc7bc3b8afb41c44447004013fc5529797f",
+    "notes": "docs/dev/CP40-R2.md",
+    "scope": "Local synthetic regression, separate native and model checks. Original device gates remain open."
+  }
 }

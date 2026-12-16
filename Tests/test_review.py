@@ -37,7 +37,7 @@ class ReviewCheck(unittest.TestCase):
             (src/"SHA256SUMS").write_text("".join(f"{hashlib.sha256(payload).hexdigest()}  {n}\n" for n in files))
             self.assertEqual(R.stage(src,work)["files"],4)
             self.assertFalse((work/"private-file").exists())
-            result=R.call("env",[sys.executable,"-I","-c",
+            result=R.call("env",[sys.executable,"-IB","-c",
                 "import os; print(os.environ['HOME']); assert 'OPENAI_API_KEY' not in os.environ"],
                 work,{"HOME":str(work.parent/"isolated")})
             self.assertEqual(result["status"],"pass")

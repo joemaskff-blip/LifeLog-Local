@@ -63,7 +63,9 @@ import SwiftUI
 
     private func request(_ ticket: String? = nil) {
         guard !busy else { return }
-        let live = NSRunningApplication.runningApplications(withBundleIdentifier: "local.personal.LifeLog")
+        let live = ["local.personal.LifeLog","org.lifeloglocal.desktop","local.personal.LifeLogVoice"]
+            .flatMap { NSRunningApplication.runningApplications(withBundleIdentifier:$0) }
+            .filter { !$0.isTerminated }
         if ticket != nil && (RuntimeIdentity.location != "/Applications/LifeLog.app"
             || live.contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier })) {
             notice = "请退出其他版本，确认从标准位置启动后再操作。"

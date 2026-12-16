@@ -1,3 +1,5 @@
+**当前候选为 [CP40-R2 · Build 40003](dev/CP40-R2.md)。** 旧版交接记录仅供历史查阅。
+
 # LifeLog Local · Agent handoff / 开发交接
 
 Repository https://github.com/joemaskff-blip/LifeLog-Local

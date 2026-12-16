@@ -654,6 +654,18 @@ def brief_status(root,day):
         articles=doc.get('counts',{}).get('article',0))
 
 def infer(root,facts,background):
+    # The daily renderer stages files under Daily, chat in the vault root.
+    # All inference entry points must contend on the same persistent inode.
+    home=root if 'question' in facts else root.parent
+    fd=os.open(home/'.Qwen-selection.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_NONBLOCK,0o600)
+    try:
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:raise ValueError('模型锁异常')
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        return _infer_locked(root,facts,background)
+    finally:os.close(fd)
+
+def _infer_locked(root,facts,background):
     import ctypes
     idle=None
     if background:
@@ -701,15 +713,16 @@ def infer(root,facts,background):
             finally:
                 if child.poll() is None:child.kill();child.wait()
             if child.returncode:raise ValueError('model')
-    result=clean_output(buf.decode())
+    result=clean_output(buf.decode(),question='question' in facts)
     if "question" in facts:return result; # Time headers come from the archive, never from model-invented clock labels.
     result=re.sub(r'(?<!\d)\d{1,2}[:：]\d{2}(?:\s*[—–至~-]\s*\d{1,2}[:：]\d{2})?\s*[，,：:]?\s*','',result).strip()
     if len(result)<6:raise ValueError('empty output')
     return result
 
-def clean_output(raw):
+def clean_output(raw,question=False):
     text=raw.split('<|im_end|>')[0].split('[end of text]')[0].rsplit('</think>',1)[-1].strip()
     text=re.sub(r'标签[：:]\s*启发式推测[。.]?', '',text).strip()
+    if question and text.strip('。！! ')=='资料不足':return '资料不足'
     if not 6<=len(text)<=850 or '<think' in text or '<|' in text or not re.search('[一-龥]',text):raise ValueError('bad output')
     return text
 

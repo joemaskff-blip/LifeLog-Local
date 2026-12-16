@@ -51,6 +51,16 @@ class InstallLifecycle(unittest.TestCase):
     def move(self, ticket, running=(), idle=True):
         return inv.move(self.keep, self.apps, self.support, str(self.keep), running, ticket, lambda: idle)
 
+    def test_finder_copy_and_voice_are_read_only(self):
+        voice=self.apps/'LifeLogVoice-1.0/LifeLogVoice.app'
+        voice.mkdir(parents=True)
+        copy=self.apps/'LifeLog 2.app'
+        self.bundle(copy)
+        rows,warnings=inv.inspect(self.keep,self.apps,str(self.keep),())
+        self.assertIsNone(next(x for x in rows if x['id']==str(copy))['ticket'])
+        self.assertTrue(any(str(voice) in w for w in warnings))
+        self.assertFalse(any(str(voice)==r['id'] for r in rows))
+
     def test_prior_versions_parent_and_private_data_survive(self):
         for v in ["0.5.1", "0.5.2", "0.6.0", "0.6.1", "0.7.0", "0.8.0", "0.10.0", "0.12.0"]:
             self.bundle(self.apps / ("LifeLog-" + v) / inv.NAME, v)

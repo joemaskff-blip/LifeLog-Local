@@ -50,9 +50,13 @@ def relevant_tail(query,hits,support=None):
  leader=next((r for _,r in hits),None)
  if not leader:return hits
  out=hits
- if NATURAL_QUERY.search(query) and leader['similarity']>=.70:
-    floor=leader['similarity']-.20
-    out=[(score,r) for score,r in hits if r['match_reason']!='语义相近' or r['similarity']>=floor]
+ protected=AMBIGUOUS_RELATION.search(query) or project_anchors(query) or re.search('因为|理由|为何|为什么',query)
+ if NATURAL_QUERY.search(query) and leader['similarity']>=(.70 if protected else .60):
+    # Retain close alternatives. Do not narrow comparisons or conditions.
+    margin=.20 if protected else .10
+    floor=leader['similarity']-margin
+    out=[(score,r) for score,r in hits if r['match_reason']!='语义相近' or r['similarity']>=floor
+         or (support and support.get(r['id'],0)>=.43 and r['similarity']>=leader['similarity']-.20)]
  if not CONTRAST_SCOPE or not support or len(out)<2 or AMBIGUOUS_RELATION.search(query):
     return out
  if (leader['match_reason']=='原词匹配' and support.get(leader['id'],0)>=.80
@@ -91,7 +95,7 @@ def topical_query(query):
  anchors=project_anchors(query)
  return ' '.join(w for w in query.split() if w not in anchors) if anchors else ''
 def semantic_allowed(query,material,score,topical,topical_required):
- if score<SEMANTIC_FLOOR or ' + ' in query:return False
+ if not math.isfinite(score) or not math.isfinite(topical) or score<SEMANTIC_FLOOR or ' + ' in query:return False
  if EVIDENCE_POLICY and any(term not in material for term in identity_terms(query)):return False
  if ENFORCE_PROJECT_ANCHOR and not all(name in material for name in project_anchors(query)):return False
  return not topical_required or topical>=TOPICAL_FLOOR
@@ -132,7 +136,14 @@ def embed(texts):
  child_env=dict(os.environ,ORT_DISABLE_TELEMETRY='1')
  r=subprocess.run(['/usr/bin/nice','-n','12',str(MODEL/'Embed'),str(MODEL/'model.onnx')],input=payload.encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=20,check=True,env=child_env)
  if len(r.stdout)!=SIZE*len(texts):raise ValueError('向量长度异常')
- return [r.stdout[i:i+SIZE] for i in range(0,len(r.stdout),SIZE)]
+ result=[r.stdout[i:i+SIZE] for i in range(0,len(r.stdout),SIZE)]
+ if any(not valid_vector(v) for v in result):raise ValueError('本地向量无效')
+ return result
+def valid_vector(v):
+ if not isinstance(v,bytes) or len(v)!=SIZE:return False
+ # BGE returns normalized float32. Also reject infinities and NaN.
+ vec=vector(v)
+ return .98<=dot(vec,vec)<=1.02
 def vector(buf):return array.array('f',buf)
 # Use the system BLAS for 512-dimensional cosine products.
 try:
@@ -169,9 +180,10 @@ def intent(raw,source,today):
     try:start=dt.date(int(m[1] or today.year),int(m[2] or m[4]),int(m[3] or m[5]));end=start+delta
     except (ValueError,OverflowError):raise ValueError('请检查日期')
     filters.append(str(start));q=q[:m.start()]+' '+q[m.end():]
-    other=re.search(r'\s*(?:到|至|~|—|-)\s*(?:(?:(\d{4})[-年/])?(\d{1,2})[-月/])?(\d{1,2})[号日]?(?!\d)',q[m.start():])
+    other=re.match(r'\s*(?:到|至|~|—|-)\s*(?:(?:(\d{4})[-年/])?(\d{1,2})[-月/])?(\d{1,2})[号日]?(?!\d)',q[m.start():])
     if other:
-        end=dt.date(int(other[1] or start.year),int(other[2] or start.month),int(other[3]))+delta
+        try:end=dt.date(int(other[1] or start.year),int(other[2] or start.month),int(other[3]))+delta
+        except (ValueError,OverflowError):raise ValueError('请检查结束日期')
         if end<=start:raise ValueError('结束日期早于开始日期')
         filters.append('至 '+str(end-delta));q=q[:m.start()]+' '+q[m.start()+other.end():]
  else:
@@ -253,7 +265,7 @@ def index(home,parts,query,batch,reserve,available,candidates=None,guard=None,to
                 known.update(chunk)
             todo=[]
         requested=([query] if query else [])+([topic] if topic else [])
-        data=embed(requested+[parts[k] for k in todo])
+        data=embed(requested+[parts[k] for k in todo]) if requested or todo else []
         if query:q=vector(data.pop(0))
         if topic:tq=vector(data.pop(0))
         if todo:
@@ -264,6 +276,10 @@ def index(home,parts,query,batch,reserve,available,candidates=None,guard=None,to
             db.executemany('insert into wanted values(?)',((k,) for k in known if candidates is None or k in candidates))
             for k,v in db.execute('SELECT k,v FROM wanted CROSS JOIN vectors USING(k)'):
                 if k in known:
+                    if not valid_vector(v):
+                        known.discard(k)
+                        warning='索引含无效向量，请重建索引'
+                        continue
                     vec=vector(v);scores[k]=dot(q,vec)
                     if topic and topic_scores is not None:topic_scores[k]=dot(tq,vec)
         if not (MODEL/'Embed').is_file():warning='本地模型未安装'
@@ -404,10 +420,10 @@ def run(con,home,api,args,request):
  batch=24 if args.auto else {'status':0,'update':48,'rebuild':48}.get(mode,12)
  rebuilding=rebuild_step(home,parts,batch,args.reserve_mib,api.available,
                          getattr(args,'guard',None),mode=='rebuild') if args.auto or mode in ('update','rebuild') else None
- if rebuilding is not None:batch=0
- topic=topical_query(q) if TOPICAL_FLOOR>0 and not literal and ' + ' not in q else ''
+ if rebuilding is not None or literal or (mode not in ('update','rebuild') and not args.auto and not records):batch=0
+ topic=topical_query(q) if records and TOPICAL_FLOOR>0 and not literal and ' + ' not in q else ''
  topical_scores={}
- scores,ready,warning=index(home,parts,'' if literal else q,batch,args.reserve_mib,api.available,{k for _,units in records for k,_ in units},getattr(args,'guard',None),topic,topical_scores)
+ scores,ready,warning=index(home,parts,'' if literal or not records else q,batch,args.reserve_mib,api.available,{k for _,units in records for k,_ in units},getattr(args,'guard',None),topic,topical_scores)
  hits=[];terms=[w for w in q.split() if w!='+'];grams=lexical_fragments(q)
  # Document frequencies come only from scoped, visible candidates. Repeated
  # boilerplate or punctuation cannot outvote a rare two-character clue.

@@ -1,3 +1,5 @@
+**当前候选为 [CP40-R2 · Build 40003](docs/dev/CP40-R2.md)。** 旧版交接记录仅供历史查阅。
+
 # LifeLog CP11–CP15 source candidate
 
 - Base: 146ead7019b0c246858f10f640899989e94ba6e5, previous development/1.0-rc-candidate. Candidate branch for this round: development/cp15-core-integration. Verify the live branch SHA and exact Actions status before acting; an archived source snapshot is safe fallback.

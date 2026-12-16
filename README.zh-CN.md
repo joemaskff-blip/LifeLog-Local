@@ -1,3 +1,5 @@
+**当前候选为 [CP40-R2 · Build 40003](docs/dev/CP40-R2.md)。** 旧版交接记录仅供历史查阅。
+
 # LifeLog Local 0.40.0 · 候选版
 
 [English](README.md) · [候选版安装与验收](docs/dev/CP35-R2-INSTALL-ACCEPTANCE.md) · [Agent 交接](docs/AGENT-HANDOFF.md)

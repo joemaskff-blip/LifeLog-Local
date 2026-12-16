@@ -34,11 +34,24 @@ func signature(_ url:URL) throws -> String {
 }
 func store(_ data:Data,_ file:URL) throws {
  if fm.fileExists(atPath:file.path) {
-  guard try Data(contentsOf:file,options:.mappedIfSafe)==data else{throw VoiceFailure.conflict}
+  let attrs=try file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+  guard attrs.isRegularFile==true,attrs.isSymbolicLink != true,attrs.fileSize==data.count,
+        try Data(contentsOf:file,options:.mappedIfSafe)==data else{throw VoiceFailure.conflict}
  } else { let temp=file.deletingLastPathComponent().appendingPathComponent("."+UUID().uuidString+".tmp")
   try data.write(to:temp,options:.withoutOverwriting)
   defer{try? fm.removeItem(at:temp)}
   try fm.moveItem(at:temp,to:file) }
+}
+// Keep one receipt per recording even if two devices supply the same timestamp.
+func storeRecording(_ bytes:Data,_ dest:URL,_ name:String) throws {
+ for suffix in 0..<64 {
+  let tag = suffix == 0 ? "" : "-"+String(suffix)
+  do {
+   try store(bytes,dest.appendingPathComponent("voice_"+name+tag+".m4a"))
+   return
+  } catch VoiceFailure.conflict {continue}
+ }
+ throw VoiceFailure.conflict
 }
 func deliver(_ file:URL,_ dest:URL,_ date:Date,_ sig:String) throws -> (String,String) {
  let attrs=try file.resourceValues(forKeys:[.fileSizeKey])
@@ -49,7 +62,7 @@ func deliver(_ file:URL,_ dest:URL,_ date:Date,_ sig:String) throws -> (String,S
  guard try signature(file)==sig,bytes.count==n else{throw VoiceFailure.audio}
  let hash=SHA256.hash(data:bytes).map{String(format:"%02x",$0)}.joined()
  let name=stamp(date)
- try store(bytes,dest.appendingPathComponent("voice_"+name+".m4a"))
+ try storeRecording(bytes,dest,name)
  return (name,hash)
 }
 @MainActor final class VoiceSync: ObservableObject {
@@ -59,9 +72,10 @@ func deliver(_ file:URL,_ dest:URL,_ date:Date,_ sig:String) throws -> (String,S
  @Published var dir:URL?
  @Published var busy=false
  var last=[String:String]()
+ var nextScan:Double=0
  var start=Date()
  weak var journal:Journal?
- var stopped:Bool {paused || journal?.paused != false}
+ var stopped:Bool {paused || journal?.paused != false || journal?.blockers.isEmpty != true}
  func status(_ s:String){if message != s {message=s}}
  func connect(_ log:Journal) {
   journal=log
@@ -102,19 +116,30 @@ func deliver(_ file:URL,_ dest:URL,_ date:Date,_ sig:String) throws -> (String,S
  }
  func key(_ f:URL)->String{ SHA256.hash(data:Data(f.path.utf8)).map{String(format:"%02x",$0)}.joined() }
  func list(_ u:URL)throws->[URL]{try fm.contentsOfDirectory(at:u,includingPropertiesForKeys:nil,options:.skipsHiddenFiles).filter{$0.pathExtension.lowercased()=="m4a"}}
+ func scanIfDue() async {
+  guard !busy,!stopped,dir != nil,ProcessInfo.processInfo.systemUptime>=nextScan else{return}
+  await scan()
+ }
  func scan() async {
   guard !busy,!stopped,let dir,let journal else{return}
   if !NSRunningApplication.runningApplications(withBundleIdentifier:"local.personal.LifeLogVoice").isEmpty {
    status("请退出旧版菜单栏「随记」，以免重复处理");return
   }
   guard URL(fileURLWithPath:journal.inbox).standardizedFileURL.path==inbox.path else{status("请先连接 iCloud 云盘中的 LifeLog 文件夹");return}
-  busy=true;defer{busy=false}
+  busy=true
+  defer{
+   busy=false
+   nextScan=ProcessInfo.processInfo.systemUptime+(last.isEmpty ? 60 : 16)
+  }
   do{
    guard fm.fileExists(atPath:inbox.path) else{throw VoiceFailure.missing}
    let base=Set(prefs.stringArray(forKey:"baseline") ?? [])
    let failed=Set(prefs.stringArray(forKey:"failed") ?? [])
    var errors=0
-   for file in try list(dir) {
+   let files=try list(dir)
+   var pending=Set<String>()
+   defer{last=last.filter{pending.contains($0.key)}}
+   for file in files {
     if stopped{return}
     let k=key(file)
     if base.contains(k) || prefs.bool(forKey:"done"+k) || failed.contains(k){continue}
@@ -123,6 +148,7 @@ func deliver(_ file:URL,_ dest:URL,_ date:Date,_ sig:String) throws -> (String,S
      guard let date=v.creationDate ?? v.contentModificationDate,date>=start,let modified=v.contentModificationDate else{continue}
      var taken=date
      let sig=try signature(file)
+     pending.insert(k)
      guard last[k]==sig,Date().timeIntervalSince(modified)>15 else{last[k]=sig;continue}
      let asset=AVURLAsset(url:file)
      if let original=try? await asset.load(.creationDate)?.load(.dateValue){if original<start.addingTimeInterval(-1){prefs.set(true,forKey:"done"+k);continue};taken=original}
@@ -130,7 +156,7 @@ func deliver(_ file:URL,_ dest:URL,_ date:Date,_ sig:String) throws -> (String,S
      let destination=inbox
      let recorded=taken
      let (_,digest)=try await Task.detached(priority:.utility){try deliver(file,destination,recorded,sig)}.value
-     if stopped{return}
+     pending.remove(k)
      prefs.set(true,forKey:"done"+k);prefs.set(digest,forKey:"hash"+k)
      status("录音已同步，入库后由每日档案处理")
     }catch{errors+=1}
@@ -156,6 +182,7 @@ struct VoicePanel: View {
      Toggle("语音同步",isOn:Binding(get:{!sync.paused},set:{if $0==sync.paused{sync.pause()}})).toggleStyle(.switch)
     }
    }
+   Text("同步由 LifeLog 管理，无需安装或登录启动 LifeLogVoice。").font(.caption)
    Text("从语音备忘录接收新录音，在本机转写中文。录音会保存到 iCloud 云盘 LifeLog，转写仅保存在本机加密库。").font(.caption).foregroundStyle(.secondary)
    HStack {
     Button(sync.dir==nil ? "连接录音文件夹…" : "重新授权…"){sync.setup()}.disabled(sync.busy)

@@ -1,3 +1,5 @@
+**[CP40-R2 · Build 40003](docs/dev/CP40-R2.md)** is the current stability candidate. Ad-hoc signed, unnotarized. Older screenshots and handoffs are historical.
+
 # LifeLog Local 0.40.0 · candidate
 
 [简体中文](README.zh-CN.md) · [Candidate installation and verification](docs/dev/CP35-R2-INSTALL-ACCEPTANCE.md) · [Agent handoff](docs/AGENT-HANDOFF.md)

@@ -163,7 +163,7 @@ class BoundedRuntimeIntegrity(TestCase):
             ('import sys; sys.stdout.buffer.write(b"x"*9000)',model.Rejected,lambda:None),
             ('import time; time.sleep(10)',model.Cancelled,lambda:(_ for _ in ()).throw(model.Cancelled('lease revoked'))),
         ):
-            proc=subprocess.Popen([sys.executable,'-c',code],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+            proc=subprocess.Popen([sys.executable,'-IB','-c',code],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
             try:
                 with self.assertRaises(error):model._read_child(proc,heartbeat)
             finally:

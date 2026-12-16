@@ -27,6 +27,7 @@ import SwiftUI
     @Published private(set) var status="等待启用"
     private var pressureOK=true
     private var pressure:DispatchSourceMemoryPressure?
+    private weak var monitoredJournal:Journal?
     private var monitor:Timer?
     private var lease:URL?
     private var leaseFD:Int32 = -1
@@ -59,7 +60,7 @@ import SwiftUI
     private func invalidate() {consentRevision += 1;stop()}
 
     private func stop() {
-        monitor?.invalidate();monitor=nil
+        monitor?.invalidate();monitor=nil;monitoredJournal=nil
         if let lease {
             // Remove only our unique marker from the verified encrypted volume.
             if (try? Worker.checkStore()) != nil { _ = Darwin.unlink(lease.path) }
@@ -110,9 +111,11 @@ import SwiftUI
         leaseFD=fd;lease=file
         busy=true;retry=false;status="正在检查或理解一段原文"
         let generation=consentRevision
-        let chosen=Timer(timeInterval:2,repeats:true) { [weak self, weak log] _ in
+        monitoredJournal=log
+        let chosen=Timer(timeInterval:2,repeats:true) { [weak self] _ in
             Task {@MainActor in
-                guard let self,let log,self.lease==file else{return}
+                guard let self,self.lease==file else{return}
+                guard let log=self.monitoredJournal else{self.stop();return}
                 guard self.allowed(log,identity:identity),
                       (try? Worker.checkStore()) != nil,
                       self.leaseFD>=0,futimes(self.leaseFD,nil)==0 else {

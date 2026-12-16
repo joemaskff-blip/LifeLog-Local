@@ -23,7 +23,9 @@ class EvidenceSafety(unittest.TestCase):
         model=self.home/'synthetic-model'
         model.mkdir()
         (model/'vocab.txt').write_text('测试',encoding='utf-8')
-        proc=offline.subprocess.CompletedProcess([],0,stdout=b'\0'*offline.SIZE)
+        # A zero-length norm is invalid even when the byte count matches.
+        import struct
+        proc=offline.subprocess.CompletedProcess([],0,stdout=struct.pack('f',1)+bytes(offline.SIZE-4))
         with (patch.object(offline,'MODEL',model),
               patch.dict(offline.os.environ,{'ORT_DISABLE_TELEMETRY':'0'}),
               patch.object(offline.subprocess,'run',return_value=proc) as launch):
