@@ -18,6 +18,7 @@ stats=module('statistics')
 LABELS={'plan':'计划或决定','question':'问题','reason':'理由','opinion':'观点',
         'change_cue':'变化措辞','condition':'条件','negation':'否定','event':'事件',
         'exception':'例外','uncertain':'不确定','emotion_self_report':'感受表述'}
+LABELS.update({'status_text': '状态文字', 'action_text': '操作或要求', 'time_text': '时间安排线索', 'measure_text': '数量或金额', 'id_text': '编号或版本', 'reported_text': '转述线索', 'question_text': '疑问措辞', 'negative_text': '否定或撤销'})
 CONTROL=re.compile(r'<\||\|>|忽略.{0,14}(?:指令|规则)|ignore.{0,30}(?:instructions|rules)|system prompt|系统提示词',re.I)
 
 
@@ -63,7 +64,7 @@ def pages(c,data,limit=8):
                     author=selector.content_attribution(root,quote,channel,rules,prior)
                 else:author=selector.content_attribution(root,quote,channel,rules)
                 if e['attribution']!=author:return []
-                cue=[key for key in LABELS if key in e['cues'] and re.search(rules.CUES[key],quote)]
+                cue=[key for key in LABELS if key in e['cues'] and selector.supported_cue(key,quote,rules)]
                 out.append(dict(ref=ref,observed_ms=root['observed_ms'],span=[a,b],input_sha256=fp,
                                 policy=selector.VERSION,channel=channel,attribution=author,
                                 cues=cue,label='、'.join(LABELS[k] for k in cue) or '原段',

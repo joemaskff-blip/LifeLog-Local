@@ -136,7 +136,7 @@ private struct ModelUnderstanding:Decodable {
     private func cue(_ value:String)->String? {
         ["event":"事件","opinion":"观点表达","plan":"计划线索","question":"疑问",
          "emotion_self_report":"情绪自述","reason":"理由","condition":"条件","negation":"否定",
-         "exception":"例外","uncertain":"不确定","change_cue":"变化线索"][value]
+         "exception":"例外","uncertain":"不确定","change_cue":"变化线索","status_text":"状态文字","action_text":"操作或要求","time_text":"时间安排线索","measure_text":"数量或金额","id_text":"编号或版本","reported_text":"转述线索","question_text":"疑问措辞","negative_text":"否定或撤销"][value]
     }
     private func attribution(_ value:String?)->String {
         switch value {
