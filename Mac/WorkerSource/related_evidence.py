@@ -1,4 +1,5 @@
 """Bounded, extractive links. A candidate shares wording, not necessarily an event."""
+from itertools import islice
 from collections import Counter, defaultdict, deque
 import datetime as dt
 import difflib
@@ -6,7 +7,7 @@ import hashlib
 import re
 import unicodedata
 
-VERSION='related-r2-v2'
+VERSION='related-r2-v3'
 WINDOW=7
 RECENT=3
 RESERVE=4
@@ -20,6 +21,16 @@ UI=re.compile(r'登录账户|请登录|完整内容|点击下载|新建标签页
 # Strip page chrome and generic timing/framing only when assessing overlap.
 # Never change the evidence shown to the user or turn negation into agreement.
 FRAME=re.compile(r'今天|明天|昨天|上午|下午|晚上|准备|整理|参加|同事说|我打算|我计划|我决定|我认为|我觉得|计划|决定|前往|原来|目前|已经|现在|这个|那个|需要|可以')
+# Similar text in navigation, generic prompts and transaction states is
+# poor evidence even at high embedding similarity. Preserve surrounding nouns.
+BOILER=re.compile(
+    r'请?(?:先|立即|重新)?(?:点击|查看|打开|前往|进入|返回|扫描|关注|选择|输入|注册|登录|启动|允许|开启|获取|发送|提交|安装|下载|设置|搜索|显示|加载|刷新|接受|同意)'
+    r'|账户|账号|密码|验证码|二维码|公众号|个人中心|服务条款|用户协议|技术支持|反馈|隐私|按钮|首页|窗口|菜单|系统设置'
+    r'|文件夹|文件名|未找到|无结果|相关结果|暂无|内容为空|异常|提示|消息|通知|位置|地址|路径|链接|时间戳'
+    r'|手机系统|操作系统|帮助中心|通知中心|浏览器|详情|链接|更多|原文|全文|下方|这里|权限|广告|客户端'
+    r'|(?:将|暂定|安排|定)?在?周[一二三四五六日天]|今年|本月|本周|即将|以便|已(?:送达|到账|过期|处理|发货|生成|保存|付款|开启)|请|及时'
+    r'|版本|支付|扫码|附件|查收|体验|账户|最新版本|使用|继续|浏览|访问|无法|失效|过期|重试|连接|网络|列表|没有更多|操作|至本地|目录|保存至|保存到|一键|给朋友'
+    r'|正在|成功|失败|更新于|更新时间|时间为|营业时间|工作时间|服务时间|申请|编号|单号|金额|订单|日期|完成|确认|取消')
 CUES=re.compile(r'不|没|无|否|取消|暂停|除非|如果|改为|暂缓|但是|但|引用|原话|[“”「」"]|他说|她说|同事说')
 TEXT=re.compile(r'[一-鿿]+|[a-z]{3,}',re.I)
 CHROME=re.compile(r'^\s*[（(\[]\d{1,4}[）)\]]\s*')
@@ -43,6 +54,59 @@ def excerpt(text):
     return ' … '.join(lines[i][:160] for i in sorted(best))
 
 
+# Short common substrings are especially unreliable within two longer
+# unrelated names (e.g. the shared suffix of two institutions).
+_LEADING=re.compile(r'^(?:请|立即|立即体验|一键|免费|你的|您的|你已|您已|您有|系统|当前|默认|自动|正在|欢迎|感谢|您可以|为了|继续|即将|无法|建议您|暂时|查询|提示|更多|已为|关于|是否|仅供|如需|本次|由于)')
+_INTRO=re.compile(r'(?:看|读|发|去|在|到|做|写|问|参加|份|了|的|下|有|上次|打算|核对|关于|有关|研究|讨论|通知|不再|取消|推迟|整理|改动|完成|准备|修改|参与|安排|检查|计划|确认|阅读|学习|处理|更新|发布|了解|预订|报名|购买|支持|停止|延期|撤回|修订|申请|好|新|版|执行|设计|要求|需要|可能|参观|调研)$')
+_SECTION=re.compile(r'(?:\s+[|·•/—–-]\s+|[丨｜：:、，。；;\r\n]+)')
+def template_only(phrase,left,right):
+    # Two distinct titles followed by the same status or site suffix
+    # do not establish a topic. Require independent context in another field.
+    def parts(text):
+        return [part.strip().casefold() for part in _SECTION.split(text) if part.strip()]
+    a,b=parts(left),parts(right)
+    if len(a)<2 or len(b)<2:return False
+    if not ((a[-1]==b[-1] and phrase in a[-1]) or (a[0]==b[0] and phrase in a[0])):
+        return False
+    x=' '.join(p for p in a if phrase not in p)
+    y=' '.join(p for p in b if phrase not in p)
+    return bool(x and y and len(shared(x,y))<4)
+
+
+def bounded_phrase(phrase,left,right):
+    if phrase.isascii() or len(phrase)==4:return True
+    if _LEADING.search(phrase) or re.search(r'(?:的|里的|后|之前|可以|用于|需要|一下|相关|如下|下方|服务平台)$',phrase):return False
+    if len(phrase)>=9:return True
+    for s in (left,right):
+        at=s.find(phrase)
+        if at==0 or at>0 and (not re.match('[一-鿿]',s[at-1]) or _INTRO.search(s[:at])):
+            return True
+    return False
+
+
+def topical(anchor):
+    # A common place or date is contextual, not by itself a shared topic.
+    if re.search(r'(?:公园|广场|车站|机场|车库|大厦|小区|街道|酒店|餐厅|车间|路口|校园|门口|办公室|工作日|周末|星期[一二三四五六日天])$',anchor):
+        return False
+    if anchor.isascii():
+        return anchor.lower() not in {'microsoft windows','google chrome','apple safari','mozilla firefox','app store','play store'}
+    for part in BOILER.split(anchor):
+        if len(set(part))<4:continue
+        if len(part)>=6 or (len(part)==5 and re.search('博物馆|文化馆|图书馆|纪念馆|美术馆|音乐厅|研究所|基金会|出版社|科技园|实验室|工作室|委员会|俱乐部|游泳馆|体育馆|剧院$',part)):
+            return True
+    return False
+
+
+def short_action(anchor,a,b,score):
+    """Very short activity phrases need another object beyond the subject."""
+    if len(anchor)!=4 or score is None or score<75:return False
+    if not re.fullmatch(r'[去到在逛跑读看学游][一-鿿]{3}',anchor) or BOILER.search(anchor):return False
+    def rest(t):
+        return set(''.join(re.findall('[一-鿿]',subject(t.replace(anchor,' '))))) - set(
+            '我你他她它们的一二三四五六七八九十这那有又本个次些点也了和都是要请周日天上下来去过不没有还就再的太里外')
+    return bool(rest(a)&rest(b))
+
+
 def subject(text):
     return ' '.join(s for s in TEXT.findall(FRAME.sub(' ',UI.sub(' ',text.casefold()))) if len(s)>=2)
 
@@ -50,6 +114,66 @@ def subject(text):
 def qualify(text):
     meaningful=subject(text)
     return len(text)>=8 and len(set(meaningful.replace(' ','')))>=5
+
+
+# Prioritize only literal evidence shared by independent source kinds.
+# A ubiquitous word, a product name alone or unrelated nearby windows
+# do not justify promoting a record. No pairwise comparison of the archive.
+_LATIN=re.compile(r'(?<![a-z0-9])[a-z]{3,32}(?![a-z0-9])')
+_IGNORE=frozenset(('the and for with from this that these your our their open download '
+                   'welcome settings account support click sign login log page new tab '
+                   'privacy policy terms service home search view more help menu update '
+                   'version user password continue save share copy close free here').split())
+def anchors(text):
+    t=UI.sub(' ',URL.sub(' ',text[:320].lower()))
+    for segment in re.findall(r'[一-鿿]+',FRAME.sub(' ',t)):
+        for i in range(len(segment)-5):
+            key=segment[i:i+6]
+            if len(set(key))>=5:yield key
+    last=None
+    for token in _LATIN.finditer(t):
+        if token.group() in _IGNORE:
+            last=None
+            continue
+        if last and t[last.end():token.start()] in (' ','-','_','/'):
+            key=t[last.start():token.end()]
+            if 9<=len(key)<=48 and len(set(key))>=6:yield key
+        last=token
+
+_ID=re.compile(r'[a-z0-9_-]{3,64}/[a-z0-9_-]{3,64}')
+def lexical_link(a,b,common):
+    # A shared component inside two complete but different identifiers
+    # is insufficient. An OCR cut at a delimiter is only a partial quote.
+    for key in sorted(common,key=lambda v:(-len(v),v)):
+        if not key.isascii() or not topical(key):continue
+        if '/' in key:
+            for x in _ID.findall(a.lower()):
+                if key not in x:continue
+                for y in _ID.findall(b.lower()):
+                    if key not in y:continue
+                    if x==y:return x,False
+                    if not (x.endswith(('-','_')) or y.endswith(('-','_'))):continue
+                    m=difflib.SequenceMatcher(None,x,y,autojunk=False).find_longest_match()
+                    part=x[m.a:m.a+m.size]
+                    if key in part and len(part)>=16 and len(part)>=.85*min(len(x),len(y)):
+                        return part,True
+            continue
+        if all(re.search(r'(?<![a-z0-9_/-])'+re.escape(key)+r'(?![a-z0-9_/-])',v.lower()) for v in (a,b)):
+            return key,False
+    return '',False
+
+
+def priority(groups):
+    postings=defaultdict(list)
+    for row in groups:
+        for key in set(anchors(row['excerpt'])):
+            if not topical(key):continue
+            if len(postings[key])<7:postings[key].append(row)
+    preferred=set()
+    for matches in postings.values():
+        if 2<=len(matches)<=6 and len({r['kind'] for r in matches})>=2:
+            preferred.update(r['id'] for r in matches)
+    return preferred
 
 
 def choose(rows,recent_days=None):
@@ -64,7 +188,7 @@ def choose(rows,recent_days=None):
         seen.add(key)
         day=raw.get('day') or str(dt.date(1970,1,1)+dt.timedelta(days=(raw['at']+28800000)//86400000))
         recent=recent_days is None or day in recent_days
-        if not recent and kind=='web':continue
+
         body=raw['excerpt'].strip()
         text=clean(body,kind,raw.get('app',''))
         if not qualify(text):continue
@@ -99,6 +223,14 @@ def choose(rows,recent_days=None):
         row.update(first_at=group['first_at'],last_at=group['last_at'],occurrences=group['occurrences'],
                    origins=group['origins'],sources=sorted(group['sources']))
         buckets[row['kind']][row['day']].append(row)
+    # Bound work even for a very large single day, interleave buckets.
+    queues=[q for by_day in buckets.values() for q in by_day.values()]
+    preferred=priority(islice((q[i] for i in range(64) for q in queues if i<len(q)),512))
+    for by_day in buckets.values():
+        for day,q in by_day.items():
+            if recent_days is not None and day not in recent_days:
+                q=deque(r for r in q if r['kind']!='web' or r['id'] in preferred)
+            by_day[day]=deque(sorted(q,key=lambda r:r['id'] not in preferred))
     # One per occupied kind/day per round. No padding with weak records.
     out=[];counts=Counter();historical=Counter()
     recent_counts={kind:sum(len(q) for day,q in by_day.items() if recent_days is None or day in recent_days)
@@ -111,7 +243,10 @@ def choose(rows,recent_days=None):
                 if len(out)>=CAP:break
                 queue=buckets[kind][day]
                 if queue and counts[kind]<(8 if kind=='web' else 16):
-                    if recent_days is not None and day not in recent_days:
+                    if recent_days is not None and day not in recent_days and kind=='web':
+                        if historical[kind]>=1:continue
+                        historical[kind]+=1
+                    elif recent_days is not None and day not in recent_days:
                         limit=min(MAX_HISTORY_PER_KIND,RESERVE-recent_counts.get(kind,0))
                         if historical[kind]>=limit:continue
                         historical[kind]+=1
@@ -144,31 +279,49 @@ def pairs(rows,native_edges):
             raise ValueError('invalid native index')
         scores[tuple(sorted((i,j)))]=score
     ranked=[]
+    keys_by_row=[set(anchors(r["excerpt"])) for r in rows]
     for j,right in enumerate(rows):
         for i,left in enumerate(rows[:j]):
             if left['id']==right['id'] or left['excerpt']==right['excerpt']:continue
             if left.get('digest') and left['digest']==right.get('digest'):continue
             if left['kind']==right['kind']=='web':continue
+            if left['kind']==right['kind'] and abs(left['at']-right['at'])<=90000:
+                a,b=left['excerpt'],right['excerpt']
+                if (a in b or b in a) and not CUES.search(a.replace(b,'') if b in a else b.replace(a,'')):
+                    continue
+            compound=keys_by_row[i] & keys_by_row[j]
             anchor=shared(left['excerpt'],right['excerpt'])
+            strong,cut=lexical_link(left['excerpt'],right['excerpt'],compound)
+            if strong:anchor=strong
+            elif anchor.isascii():continue
             # A vector, timing, domain or common app alone never authorizes a link.
             strength=len(anchor.replace(' ',''))
             score=scores.get((i,j))
-            if strength<4 or len(set(anchor))<4:continue
+            if anchor and not cut and template_only(anchor,left['excerpt'],right['excerpt']):continue
+            if not all(anchor in x['excerpt'].lower() for x in (left,right)):continue
+            if cut and (score is None or score<60 or 'image' not in (left['kind'],right['kind'])):continue
+            if len(set(anchor))<4 or not bounded_phrase(anchor,left['excerpt'],right['excerpt']):continue
+            if strength<5:
+                if not short_action(anchor,left['excerpt'],right['excerpt'],score):continue
+            elif (strength==5 and score is None) or not topical(anchor):continue
             cross=left['kind']!=right['kind']
-            if score is None and (not cross or strength<6):continue
+            if score is None and not cross:continue
             note='共同词句「'+anchor[:24]+'」'
+            if cut:note+='；截图与另一来源的标识不完整或有差异，需核对'
             if score is not None:note+='；本机句向量与字词匹配'
             if 'web' in (left['kind'],right['kind']):note+='；网页仅有采样，不代表阅读'
             if left.get('qualified') or right.get('qualified'):note+='；含条件、转述或否定等线索，立场需核对'
             note+='。只表示措辞相关，是否同一事件、观点或因果未知。'
             delta=abs(left['at']-right['at'])
             ranked.append(((not cross,score is None,-(score or 0),-strength,delta,i,j),
-                           dict(first=left,second=right,score=score,reason=note,delta_ms=delta,
+                           anchor,dict(first=left,second=right,score=score,reason=note,delta_ms=delta,
                                 common_context=sorted(set(left.get('context',())) & set(right.get('context',()))))))
-    out=[];used=Counter()
-    for _,pair in sorted(ranked,key=lambda v:v[0]):
+    out=[];used=Counter();seen=set()
+    for _,evidence,pair in sorted(ranked,key=lambda v:v[0]):
         keys=[pair[k]['id'] for k in ('first','second')]
         if any(used[k]>=2 for k in keys):continue
+        if evidence in seen:continue
+        seen.add(evidence)
         used.update(keys);out.append(pair)
         if len(out)>=5:break
     return out

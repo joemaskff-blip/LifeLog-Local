@@ -172,7 +172,7 @@ def model_setup(c,version):
         END"""
     saved=dict(c.execute("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND name IN (?,?)",tuple(desired)).fetchall())
     dirty_hook_hash=c.execute(f"SELECT hooks FROM {META} WHERE id=1").fetchone()[0]
-    expected=hashlib.sha256(json.dumps([desired,dirty_hook_hash],sort_keys=True).encode()).hexdigest()
+    expected=hashlib.sha256(json.dumps([desired,dirty_hook_hash,'reseed-from-first-page-v1'],sort_keys=True).encode()).hexdigest()
     prior=c.execute(f"SELECT version,hooks FROM {MODEL_META} WHERE id=1").fetchone()
     if tuple(prior)!=(version,expected) or desired!=saved:
         for name in desired:
@@ -188,6 +188,9 @@ def model_setup(c,version):
 def model_seed(c):
     cur,done=c.execute(f"SELECT cursor,seeded FROM {MODEL_META} WHERE id=1").fetchone()
     if done:return True
+    # A legacy retry may already be pending at a boundary from an older
+    # selector. Restart it once when the versioned seed cursor reaches it.
+    # Normal same-policy resumes after seeding retain their checkpoint.
     # Inspect a bounded number of physical rows even in an activity-heavy
     # corpus, then filter kinds. Don't scan for 32 matches across years.
     rows=c.execute("SELECT id,kind FROM items WHERE id>? ORDER BY id LIMIT ?",(cur,MODEL_SEED+1)).fetchall()
@@ -199,7 +202,7 @@ def model_seed(c):
         if kind not in MODEL_KINDS:continue
         c.execute(f"""INSERT INTO {MODEL_TABLE}(ref,kind,first_seq,last_seq) VALUES(?,?,0,0)
                   ON CONFLICT(ref) DO UPDATE SET offset=0,pages=0,missing=0,due=0,
-                    attempts=0,state='pending',reason='',owner='' WHERE state<>'pending'""",(ref,kind))
+                    attempts=0,state='pending',reason='',owner='' WHERE state<>'pending' OR offset<>0 OR pages<>0 OR missing<>0""",(ref,kind))
         eligible+=1
         if eligible>=32:break
     done=consumed==len(rows)
