@@ -44,20 +44,47 @@ struct ArchiveInfo:Decodable {
 @MainActor final class Archive:ObservableObject {
  static let shared=Archive()
  @Published var enabled = !UserDefaults.standard.bool(forKey:"localAnalysisDisabled"){
-    didSet{UserDefaults.standard.set(!enabled,forKey:"localAnalysisDisabled")}
+    didSet{
+      UserDefaults.standard.set(!enabled,forKey:"localAnalysisDisabled")
+      if !enabled {suspend();BackgroundUnderstanding.shared.suspend();LocalReportSchedule.shared.suspend()}
+    }
  }
  @Published var status="等待首次整理"
  @Published var busy=false
  @Published var failures=0
  @Published var revision=0
  @Published var semantic = !UserDefaults.standard.bool(forKey:"semanticOff") {
-    didSet { UserDefaults.standard.set(!semantic,forKey:"semanticOff") }
+    didSet { UserDefaults.standard.set(!semantic,forKey:"semanticOff");if !semantic {suspend()} }
  }
  @Published var lastRun:Date?
  @Published var autoBrief = !UserDefaults.standard.bool(forKey:"briefOff"){
-    didSet {UserDefaults.standard.set(!autoBrief,forKey:"briefOff")}
+    didSet {UserDefaults.standard.set(!autoBrief,forKey:"briefOff");if !autoBrief {suspend()}}
  }
  @Published var generating=false
+ private var lease:IdleWorkLease?
+ private var heartbeat:Timer?
+ private weak var monitoredJournal:Journal?
+ func suspend(){
+   lease?.revoke()
+   heartbeat?.invalidate()
+   heartbeat=nil;monitoredJournal=nil
+ }
+ private func monitor(_ log:Journal)->IdleWorkLease{
+   let permit=IdleWorkLease(),identity=Worker.vaultID
+   lease=permit;monitoredJournal=log
+   let timer=Timer(timeInterval:0.25,repeats:true){ [weak self] _ in
+     Task { @MainActor in
+       guard let self,self.lease === permit else {permit.revoke();return}
+       guard let log=self.monitoredJournal,self.enabled,!log.paused,log.canProcessStored,Worker.vaultID==identity,
+             (try? Worker.checkStore()) != nil,MemoryStore.active==0,LifeLogIdleSeconds()>=30,
+             ProcessInfo.processInfo.thermalState == .nominal,!ProcessInfo.processInfo.isLowPowerModeEnabled
+       else {self.suspend();return}
+     }
+   }
+   heartbeat=timer
+   RunLoop.main.add(timer,forMode:.common)
+   return permit
+ }
  var resumeDay:String?
  var previousBrief=Date.distantPast,todayBrief=Date.distantPast
  var lastIndex=Date.distantPast
@@ -97,15 +124,25 @@ struct ArchiveInfo:Decodable {
    let requestedDay=extra.dropFirst().first
    generating = !extra.isEmpty
    let args=(manual || retry || day != nil ? [] : ["--auto"])+extra+["--reserve-mib",String(log.reserve)]+(day.map{["--day",$0]} ?? [])+(retry ? ["--restart"]:[])+(match ? ["--similar"]:[])
+   let permit=args.contains("--auto") ? monitor(log) : nil
    busy=true
-   DispatchQueue.global(qos:.utility).async {
-     let info=try? JSONDecoder().decode(ArchiveInfo.self,from:Worker.call("analyze",args))
-     if index && info != nil && LifeLogIdleSeconds()>=120 {
-       _=try? Worker.call("memory",["--auto","--reserve-mib",reserve])
+   DispatchQueue.global(qos:permit == nil ? .utility:.background).async {
+     let info=try? JSONDecoder().decode(ArchiveInfo.self,from:Worker.call("analyze",args,idleLease:permit))
+     if index && info != nil && permit?.valid == true && LifeLogIdleSeconds()>=120 {
+       _=try? Worker.call("memory",["--auto","--reserve-mib",reserve],idleLease:permit)
      }
      DispatchQueue.main.async {
        self.busy=false
        self.generating=false
+       let cancelled=permit?.valid == false
+       self.suspend();self.lease=nil
+       if cancelled {
+         self.status="空闲整理已暂缓，等待恢复"
+         self.next=Date().addingTimeInterval(10)
+         if index {self.lastIndex = .distantPast}
+         if let requestedDay {self.resumeDay=requestedDay}
+         return
+       }
        if let r=info {
          if let requestedDay {
              if r.resume == true {self.resumeDay=requestedDay}

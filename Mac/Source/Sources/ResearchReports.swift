@@ -180,6 +180,8 @@ struct LLPeriodicReport:Decodable {
     private var nextCache=Date.distantPast
     private var nextKnowledge=Date.distantPast
     private var active=false
+    private var lease:IdleWorkLease?
+    func suspend(){lease?.revoke()}
     var isBusy:Bool {active}
     private struct KnowledgeTick:Decodable {let scanned:Int;let cycle_complete:Bool}
     private struct StatisticsTick:Decodable {let stat_pending:Bool}
@@ -202,6 +204,7 @@ struct LLPeriodicReport:Decodable {
         }
         let encoded=requests.compactMap{try? JSONSerialization.data(withJSONObject:$0)}
         guard encoded.count==requests.count else{return}
+        let permit=IdleWorkLease();lease=permit
         active=true
         next=now.addingTimeInterval(120)
         Worker.queue.async {
@@ -210,7 +213,7 @@ struct LLPeriodicReport:Decodable {
                 var hurry=false
                 var syncStatistics:Bool?
                 for data in encoded {
-                    guard Worker.vaultID==identity,LifeLogIdleSeconds()>=90,
+                    guard permit.valid,Worker.vaultID==identity,LifeLogIdleSeconds()>=90,
                           !ProcessInfo.processInfo.isLowPowerModeEnabled,
                           ProcessInfo.processInfo.thermalState == .nominal else{break}
                     let raw=try Worker.call("statistics",input:data)

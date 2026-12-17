@@ -1592,14 +1592,17 @@ def run(args):
                 stamp=visibility_module().current(con)
                 if not row or stamp is None or not module.archive_sources_visible(con,[args.item]):
                     raise ValueError("当日没有可显示的来源")
-                text=row["body"]
-                if row["kind"] in ("image","voice"):
-                    found=con.execute("SELECT payload FROM local_media WHERE hash=? AND kind=? AND state='done'",(row['digest'],row['kind'])).fetchone()
-                    if found:text=json.loads(found[0]).get('text','')
+                found=events(con,home,args.day,item_id=args.item)
+                if not found or visibility_module().fresh((home/'LifeLog.sqlite3').absolute())!=stamp:
+                    raise ValueError("来源已变化，请重新核验")
+                e=found[0]
+                text=(e['recognized'] if e['kind']=='image' else e['transcript'] if e['kind']=='voice' else e['body']) or ''
                 return dict(text=text[:40000],truncated=len(text)>40000,_privacy=stamp)
             if args.cmd=="center":
                 stamp=visibility_module().current(con)
                 out=module.center(con,home,sys.modules[__name__],args.day)
+                if stamp is None or visibility_module().fresh((home/'LifeLog.sqlite3').absolute())!=stamp:
+                    raise ValueError("来源已变化，请重新核验")
                 out["_privacy"]=stamp
                 return out
             return module.run(con,home,sys.modules[__name__],args)

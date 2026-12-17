@@ -71,6 +71,24 @@ private struct LLWindows:Decodable {
     let window_minutes:Int
     let windows:[Edge]
 }
+private struct LLSwitchbacks:Decodable {
+    struct Device:Decodable,Identifiable {
+        let device:String
+        let matched,opportunity,with_web_sample,overlapping_intervals_excluded:Int
+        var id:String{device}
+    }
+    struct Example:Decodable {
+        let source_refs:[String]
+        let web_sample_ref:String?
+        let transition_start_ms,return_ms:Int64
+    }
+    let status,day:String
+    let matched,opportunity,with_web_sample:Int?
+    let gap_seconds,ai_seconds:Int
+    let devices:[Device]
+    let examples:[Example]
+    let examples_truncated:Bool
+}
 private struct LLStudyReply:Decodable {
     let adherence:LLAdherence?
     let studies:[LLStudy]?
@@ -78,6 +96,7 @@ private struct LLStudyReply:Decodable {
     let analysis:LLStudyReadout?
     let theme_timeline:LLTheme?
     let event_windows:LLWindows?
+    let switchbacks:LLSwitchbacks?
 }
 
 @MainActor struct ResearchStudyView:View {
@@ -100,6 +119,8 @@ private struct LLStudyReply:Decodable {
     @State private var minutes=30
     @State private var theme:LLTheme?
     @State private var related:LLWindows?
+    @State private var switchbacks:LLSwitchbacks?
+    @State private var switchbackDay=Date()
     @State private var original:MemoryRow?
     @State private var privacy:String?
 
@@ -125,6 +146,7 @@ private struct LLStudyReply:Decodable {
             ScrollView {
                 VStack(alignment:.leading,spacing:12){
                     themeView
+                    switchbackView
                     DisclosureGroup("登记观察或自愿实验") {
                         VStack(alignment:.leading,spacing:9){
                             TextField("假设标题",text:$title)
@@ -311,6 +333,61 @@ private struct LLStudyReply:Decodable {
             }.padding(.vertical,8)
         }
     }
+    private var switchbackView:some View {
+        DisclosureGroup("浏览 → AI 工具 → 原浏览器") {
+            VStack(alignment:.leading,spacing:8) {
+                HStack {
+                    DatePicker("观察日期",selection:$switchbackDay,in:...Date(),displayedComponents:.date)
+                        .onChange(of:switchbackDay){_,_ in switchbacks=nil}
+                    Button("查看本机记录"){
+                        switchbacks=nil
+                        run(["mode":"switchbacks","day":dayKey(switchbackDay),"gap_seconds":5,"ai_seconds":60])
+                    }
+                }.environment(\.timeZone,china)
+                Text("仅观察同一设备已记录的前台切换。相邻片段间隔最多 5 秒，AI 工具片段最多 60 秒。")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let result=switchbacks {
+                    switch result.status {
+                    case "descriptive_only":
+                        if let count=result.matched,let eligible=result.opportunity,let web=result.with_web_sample {
+                            Text("返回同一浏览器 \(count) 次 · 符合观察条件 \(eligible) 次 · 其中有网页采样 \(web) 次")
+                                .font(.headline)
+                            Text("分母仅含下一段有记录的合格切换。网页采样不等于回到同一网页。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        ForEach(result.devices){row in
+                            Text("\(row.device)：\(row.matched) / \(row.opportunity) 次 · 有网页采样 \(row.with_web_sample) 次 · 排除重叠片段 \(row.overlapping_intervals_excluded) 条")
+                                .font(.caption)
+                        }
+                        if !result.examples.isEmpty {
+                            DisclosureGroup(result.examples_truncated ? "回查部分观察样本" : "回查观察依据") {
+                                ForEach(Array(result.examples.enumerated()),id:\.offset){entry in
+                                    let example=entry.element
+                                    VStack(alignment:.leading,spacing:4){
+                                        Text("\(switchbackTime(example.transition_start_ms)) → \(switchbackTime(example.return_ms))").font(.caption.monospacedDigit())
+                                        ForEach(Array(example.source_refs.enumerated()),id:\.offset){source in
+                                            Button("打开记录 \(source.offset+1)"){readOriginal(source.element)}.buttonStyle(.link)
+                                        }
+                                        if let ref=example.web_sample_ref {
+                                            Button("打开网页采样"){readOriginal(ref)}.buttonStyle(.link)
+                                        }
+                                    }.padding(.vertical,4)
+                                }
+                            }
+                        }
+                    case "scan_limited":Text("当天记录超出扫描范围，暂不显示不完整计数。")
+                    default:Text("缺少可靠的已配对前台片段，无法判断。")
+                    }
+                }
+                Text("切换记录不是专注度或中断原因，也不代表完整覆盖。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }.padding(.vertical,8)
+        }
+    }
+    private func switchbackTime(_ milliseconds:Int64)->String {
+        let clock=(milliseconds/1000+28800)%86400
+        return String(format:"%02lld:%02lld:%02lld",clock/3600,(clock%3600)/60,clock%60)
+    }
     private func verdict(_ raw:String)->String {
         switch raw {
         case "supports":return "达到预期差值"
@@ -321,7 +398,7 @@ private struct LLStudyReply:Decodable {
         }
     }
     private func invalidate(){
-        generation=UUID();plans=[];outcome=nil;selectedAdherence=nil;theme=nil;related=nil
+        generation=UUID();plans=[];outcome=nil;selectedAdherence=nil;theme=nil;related=nil;switchbacks=nil
         original=nil;privacy=nil;busy=false;pendingAttendance=nil;openAttendance=false
     }
     private func revise(_ plan:LLStudy){
@@ -416,6 +493,7 @@ private struct LLStudyReply:Decodable {
                     busy=false
                     if let x=result.theme_timeline{theme=x;related=nil}
                     if let x=result.event_windows{related=x}
+                    if let x=result.switchbacks,x.day==dayKey(switchbackDay){switchbacks=x}
                     if let rows=result.studies {plans=rows}
                     if let study=result.study,result.analysis==nil {plans.insert(study,at:0);confirmed=false;title="";protocolNote="";question="";counter="";competitor="";predecessor=nil}
                     if let analysis=result.analysis{outcome=analysis}

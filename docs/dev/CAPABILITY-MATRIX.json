@@ -1275,5 +1275,19 @@
     "base": "e07b9bc7bc3b8afb41c44447004013fc5529797f",
     "notes": "docs/dev/CP40-R2.md",
     "scope": "Local synthetic regression, separate native and model checks. Original device gates remain open."
+  },
+  "r2_40005_review": {
+    "version": "0.40.0",
+    "build": 40005,
+    "parent": "652ec611e665ff5a0a1ab8d965838552a9e2d14a",
+    "notes": "docs/dev/CP40-R2-40005.md",
+    "scope": "Source and isolated regressions; native packaging, installed-vault migration and overnight device acceptance require separate evidence.",
+    "device_verified": false,
+    "validation": {
+      "selection": "Mac/test407_cp40r2_selection.py",
+      "relationships_and_reports": "Mac/test407_related.py",
+      "availability_and_idle": "Mac/test406_idle_lease.py",
+      "behavior_evidence": "Mac/test406_switchbacks.py"
+    }
   }
 }

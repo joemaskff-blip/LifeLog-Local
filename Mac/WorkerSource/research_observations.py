@@ -135,3 +135,90 @@ def windows(con,api,stats,payload):
                            quality=quality,refs=sorted(cited)[:MAX_RESULTS],
                            refs_limited=len(cited)>MAX_RESULTS))
     return dict(base,status="descriptive_only",windows=result)
+
+
+def switchback_bucket(bucket, gap_seconds=5, ai_seconds=60):
+    """Bounded same-device browser→AI→browser observations, not causal claims."""
+    from bisect import bisect_left, bisect_right
+    from collections import defaultdict
+    need(type(gap_seconds) is int and gap_seconds in (2, 5, 10))
+    need(type(ai_seconds) is int and ai_seconds in (30, 60, 90))
+    if bucket['truncated']:
+        return dict(status='scan_limited', matched=None, opportunity=None,
+                    with_web_sample=None, devices=[], examples=[], examples_truncated=False)
+    by_device=defaultdict(dict)
+    web=defaultdict(list)
+    bad=defaultdict(list)
+    point_time={}
+    for p in bucket['points']:
+        if p.get('time_observed') and p.get('precision') in ('ms','sec') and p['device']!='未知设备':
+            point_time[p['id']]=p['start_ms']
+            if p['kind']=='web':
+                web[p['device']].append((p['start_ms'],p['id']))
+    for signal in bucket['signals']:
+        for ref in signal['refs']:
+            if ref in point_time:
+                bad[signal['device']].append(point_time[ref])
+    for s in bucket['sessions']:
+        if s.get('time_observed') and s.get('precision') in ('ms','sec') and s['device']!='未知设备' and s['start_ms']<s['end_ms']:
+            key=(s['start_ms'],s['end_ms'],s['app'],s['category'])
+            existing=by_device[s['device']].get(key)
+            if existing is None or tuple(s['refs'])<tuple(existing['refs']):
+                by_device[s['device']][key]=s
+    summaries=[]; examples=[]
+    for device, sessions in sorted(by_device.items()):
+        ordered=[r for k,r in sorted(sessions.items())]
+        # In conflicting recordings ignore every interval that overlaps another
+        # observed interval on this device. Do not glue over removed intervals.
+        collisions=set()
+        last=-1
+        for i,s in enumerate(ordered):
+            if last>=0 and ordered[last]['end_ms']>s['start_ms']:
+                collisions.add(i);collisions.add(last)
+            if last<0 or s['end_ms']>ordered[last]['end_ms']:
+                last=i
+        marks=sorted(bad[device]); urls=sorted(web[device]); timestamps=[ts for ts,_ in urls]
+        opp=count=positive=0
+        for i in range(1,len(ordered)-1):
+            a,b,c=ordered[i-1:i+2]
+            if any(j in collisions for j in (i-1,i,i+1)) or b['category']!='AI 工具' or a['category']!='浏览':
+                continue
+            if a['app']==b['app'] or b['app']==c['app'] or b['end_ms']-b['start_ms']>ai_seconds*1000:
+                continue
+            if not (0<=b['start_ms']-a['end_ms']<=gap_seconds*1000 and 0<=c['start_ms']-b['end_ms']<=gap_seconds*1000):
+                continue
+            if bisect_left(marks,a['start_ms'])!=bisect_right(marks,c['end_ms']):
+                continue
+            opp+=1
+            if c['category']!='浏览' or c['app']!=a['app']:
+                continue
+            count+=1
+            sample=None
+            for s in (a,c):
+                j=bisect_left(timestamps,s['start_ms'])
+                if j<len(urls) and urls[j][0]<s['end_ms']:
+                    sample=urls[j][1];break
+            positive+=sample is not None
+            if len(examples)<MAX_RESULTS:
+                examples.append(dict(source_refs=[*a['refs'],*b['refs'],*c['refs']],web_sample_ref=sample,
+                                     transition_start_ms=a['end_ms'],return_ms=c['start_ms']))
+        summaries.append(dict(device=device,eligible_intervals=len(ordered)-len(collisions),
+                              overlapping_intervals_excluded=len(collisions),opportunity=opp,
+                              matched=count,with_web_sample=positive))
+    total=sum(x['matched'] for x in summaries)
+    return dict(status='descriptive_only' if summaries else 'unknown',matched=total if summaries else None,
+                opportunity=sum(x['opportunity'] for x in summaries) if summaries else None,
+                with_web_sample=sum(x['with_web_sample'] for x in summaries) if summaries else None,
+                devices=summaries,examples=examples,examples_truncated=total>len(examples))
+
+
+def switchbacks(con,api,stats,payload):
+    need(set(payload)=={'mode','day','gap_seconds','ai_seconds'})
+    key=day(payload['day']).isoformat()
+    need(day(key)<=api.local(api.now()).date())
+    rows,clipped=stats.rows_for(con,api,key)
+    safe=[r for r in rows if not r['state'] and not r['flags']]
+    result=switchback_bucket(stats.build_day(con,api,key,safe,clipped),payload['gap_seconds'],payload['ai_seconds'])
+    return dict(result,schema='lifelog.research.switchbacks.v1',day=key,timezone='UTC+08:00',
+                gap_seconds=payload['gap_seconds'],ai_seconds=payload['ai_seconds'],
+                coverage='observed_foreground_only',causal_claim=False,attention_measured=False)

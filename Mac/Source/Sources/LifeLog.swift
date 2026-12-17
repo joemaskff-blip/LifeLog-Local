@@ -950,7 +950,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool) -> Bool {show();return true}
     func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
         guard Worker.vaultID != nil else {return .terminateNow}
-        BackgroundUnderstanding.shared.suspend()
+        BackgroundUnderstanding.shared.suspend();Archive.shared.suspend();LocalReportSchedule.shared.suspend()
         if log.busy || Archive.shared.busy || MemoryStore.active>0 || BackgroundUnderstanding.shared.busy {
             let alert=NSAlert()
             alert.messageText="正在处理本机数据"
@@ -978,8 +978,8 @@ private typealias LLState<Value> = SwiftUI.State<Value>
 
 private struct Pipeline:Decodable {
  struct Site:Decodable {let host:String;let ms:Int}
- struct Excerpt:Decodable {let excerpt:String;let at:Int}
- struct Pair:Decodable {let first,second:Excerpt;let score:Int}
+ struct Excerpt:Decodable {let id,day,label,excerpt:String;let at,occurrences:Int}
+ struct Pair:Decodable {let first,second:Excerpt;let score:Int?;let reason:String}
  struct Related:Decodable {let count:Int;let at:String;let pairs:[Pair]}
  let day:String
  let records,days,dirty,done,empty,failed,pending:Int
@@ -1261,14 +1261,17 @@ private struct ProcessingCenter:View {
  private var related:some View {
     panel("相近内容","text.magnifyingglass"){
         Toggle("空闲时查找相似记录",isOn:$archive.semantic)
-        Text("Apple 中文句向量 · 空闲 90 秒后，最多每 15 分钟检查一次最近三个归档日的 32 条摘录。低电量模式或温度升高时跳过。同时核对相邻字词，匹配分仅供参考。").font(.caption).foregroundStyle(.secondary)
-        if data?.modelError==true {Text("最近一次语义匹配未完成，原有结果保留。").foregroundStyle(.orange)}
+        Text("优先最近三个归档日，来源不足时向前补至七个归档日；去重后最多 32 条。空闲时核对共同词句及 Apple 中文句向量；分数不是事实可信度。").font(.caption).foregroundStyle(.secondary)
+        if data?.modelError==true {Text("最近一次匹配未完成，仅显示仍可核验的结果。").foregroundStyle(.orange)}
         if let r=data?.related {
             Text("\(r.at) · \(r.count) 条摘录 · \(r.pairs.count) 组相近内容").font(.caption)
             ForEach(Array(r.pairs.indices),id:\.self){ i in
                 let pair=r.pairs[i]
                 Divider()
-                Text("匹配分 \(pair.score) / 100").font(.caption).foregroundStyle(.secondary)
+                if let score=pair.score {
+                    Text("词句与向量匹配分 \(score) / 100").font(.caption).foregroundStyle(.secondary)
+                }
+                Text(verbatim:pair.reason).font(.caption).foregroundStyle(.secondary)
                 excerpt(pair.first)
                 excerpt(pair.second)
             }
@@ -1278,7 +1281,9 @@ private struct ProcessingCenter:View {
  private func excerpt(_ e:Pipeline.Excerpt)->some View {
     VStack(alignment:.leading,spacing:4){
         Text(Date(timeIntervalSince1970:Double(e.at)/1000),format:.dateTime.month().day().hour().minute()).font(.caption).foregroundStyle(.secondary)
-        Text(verbatim:e.excerpt).textSelection(.enabled).lineLimit(4)
+        Text(verbatim:e.label+(e.occurrences > 1 ? " · 合并后出现 \(e.occurrences) 次":"")).font(.caption)
+        Text(verbatim:e.excerpt).textSelection(.enabled)
+        OriginalExcerpt(key:e.id,day:e.day,privacy:data?._privacy).id(e.id)
     }
  }
  var body:some View {

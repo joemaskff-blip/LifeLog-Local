@@ -104,6 +104,8 @@ def schema(con):
         """CREATE TABLE IF NOT EXISTS ll_period_report_refs_v2(
            report_id TEXT NOT NULL,day TEXT NOT NULL,role TEXT NOT NULL,id TEXT NOT NULL,occurrence TEXT NOT NULL,details TEXT NOT NULL,
            PRIMARY KEY(report_id,day,role,id,occurrence))""",
+        """CREATE TABLE IF NOT EXISTS ll_report_attest_r2(
+           report_id TEXT PRIMARY KEY,input_sha256 TEXT NOT NULL,checked_epoch INTEGER NOT NULL)""",
         """CREATE TABLE IF NOT EXISTS ll_period_report_jobs_v2(
            job_id TEXT PRIMARY KEY,settings TEXT NOT NULL,due INTEGER NOT NULL,requested_epoch INTEGER NOT NULL,
            attempts INTEGER NOT NULL,state TEXT NOT NULL,lease INTEGER NOT NULL,token TEXT,last_code TEXT)""",
@@ -299,6 +301,29 @@ def day_segments(days):
     return ranges
 
 
+def source_digest(con,refs):
+    """Bind the full cited sources, including text outside the rendered samples.
+    A neighbouring-day epoch is an invalidation hint, not a revision number.
+    Do not persist another copy of source text in the receipt.
+    """
+    keys=sorted({r[2] for r in refs})
+    sha=hashlib.sha256(b'cp40-report-source-v1')
+    review=exists(con,"ll_review")
+    extra=",coalesce(r.state,''),coalesce(r.correction,'')" if review else ",'',''"
+    join=" LEFT JOIN ll_review r ON r.id=i.id " if review else ""
+    for start in range(0,len(keys),256):
+        batch=keys[start:start+256]
+        sql=("SELECT i.id,i.at,i.app,i.kind,i.device,i.origin,i.precision,i.flags,"
+             "i.source,i.digest,i.ext,i.body"+extra+" FROM items i"+join+
+             " WHERE i.id IN ("+",".join("?" for _ in batch)+") ORDER BY i.id")
+        rows=con.execute(sql,batch)
+        for key in batch:
+            row=rows.fetchone()
+            check(row and row[0]==key,"report_input_changed")
+            sha.update(encoded(tuple(row)).encode());sha.update(b"\n")
+    return sha.hexdigest()
+
+
 def compute(con,stats,api,cfg):
     first,last=day(cfg["first"]),day(cfg["last"])
     proof=Evidence()
@@ -353,7 +378,8 @@ def compute(con,stats,api,cfg):
             info["markdown"]+="正文大小受限：省略逐日行与成对日期列表；可按日期查询本地统计和已索引来源。\n"
             raw=content()
             if len(raw.encode())>MAX_BODY:raise ProofLimit("report_size")
-    return raw,proof.rows,evidence,source_epoch,index(p),index(last)
+        inputs=source_digest(con,proof.rows)
+    return raw,proof.rows,evidence,source_epoch,index(p),index(last),inputs
 
 
 def changed(con,low,high,epoch):
@@ -364,21 +390,35 @@ def changed(con,low,high,epoch):
 
 
 def store(con,cfg,stats,built,now):
-    raw,refs,evidence,epoch,low,high=built
+    raw,refs,evidence,epoch,low,high,inputs=built
     if not verify_armed(con) or changed(con,low,high,epoch):
         raise ValueError("report_input_changed")
     settings=encoded(cfg);scope=digest(settings);checksum=digest(raw)
-    prev=con.execute("""SELECT report_id,revision,statistics_version,snapshot_sha256,legacy,source_epoch
+    prev=con.execute("""SELECT report_id,revision,statistics_version,snapshot_sha256,legacy,source_epoch,evidence_sha256,payload
                         FROM ll_period_reports_v2 WHERE scope=? ORDER BY revision DESC LIMIT 1""",(scope,)).fetchone()
     if (prev and not prev[4] and prev[2]==stats.VERSION and prev[3]==checksum
-            and not changed(con,low,high,prev[5])):
-        return prev[0],False,checksum
+            and prev[6]==evidence and prev[7]==raw):
+        prior=con.execute("SELECT input_sha256,checked_epoch FROM ll_report_attest_r2 WHERE report_id=?",
+                          (prev[0],)).fetchone()
+        floor=con.execute("SELECT floor FROM ll_report_integrity_v2 WHERE id=1").fetchone()[0]
+        # A broken trigger or a pre-upgrade snapshot with unobserved edits
+        # cannot be certified retroactively. Keep it historical instead.
+        valid=(prior[0]==inputs and prior[1]>=floor if prior else not changed(con,low,high,prev[5]))
+        if valid and (not prior or prior[1]!=epoch):
+            saved=con.execute("""SELECT day,role,id,occurrence,details FROM ll_period_report_refs_v2
+                                 WHERE report_id=? ORDER BY day,role,id,occurrence""",(prev[0],))
+            valid=all(tuple(saved.fetchone() or ())==row for row in refs) and saved.fetchone() is None
+        if valid:
+            if not prior or prior[1]!=epoch:
+                con.execute("INSERT OR REPLACE INTO ll_report_attest_r2 VALUES(?,?,?)",(prev[0],inputs,epoch))
+            return prev[0],False,checksum
     rev=prev[1]+1 if prev else 1
     ident=digest(encoded([FORMAT,scope,rev,checksum,evidence]))
     con.execute("INSERT INTO ll_period_reports_v2 VALUES(?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?)",
                 (ident,scope,cfg["period"],cfg["first"],cfg["last"],rev,stats.VERSION,now,evidence,
                  checksum,epoch,low,high,settings,raw))
     con.executemany("INSERT INTO ll_period_report_refs_v2 VALUES(?,?,?,?,?,?)",((ident,*row) for row in refs))
+    con.execute("INSERT INTO ll_report_attest_r2 VALUES(?,?,?)",(ident,inputs,epoch))
     return ident,True,checksum
 
 
@@ -440,6 +480,9 @@ def fetch(con,stats,ident):
     m=item(row[:len(META)])
     if m["legacy"]:return m,"legacy_unverified",None
     raw,epoch,low,high=row[len(META):]
+    if exists(con,"ll_report_attest_r2"):
+        receipt=con.execute("SELECT checked_epoch FROM ll_report_attest_r2 WHERE report_id=?",(ident,)).fetchone()
+        if receipt:epoch=receipt[0]
     if (m["statistics_version"]!=stats.VERSION or not verify_armed(con) or changed(con,low,high,epoch)
             or digest(raw)!=m["snapshot_sha256"]):
         return m,"stale",None

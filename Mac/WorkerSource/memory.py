@@ -119,12 +119,23 @@ def tokens(text,vocab):
         result.extend(part)
     if len(result)>=255:break
  return result[:255]+[102]
-def idle_guard():
+def check_idle_channel():
+ # Only host-launched automatic commands opt in. stdin is a revocable
+ # lifetime signal, not a data stream. EOF, data or errors all mean stop.
+ if os.environ.get("LIFELOG_IDLE_CHANNEL")=="1":
+    import select
+    try:
+        if not select.select([0],[],[],0)[0]:return
+    except (OSError,ValueError):pass
+    raise InterruptedError('空闲任务已撤销')
+
+def idle_guard(minimum=30):
  idle=ctypes.CDLL('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics').CGEventSourceSecondsSinceLastEventType
  idle.restype=ctypes.c_double
  idle.argtypes=[ctypes.c_int,ctypes.c_uint32]
  def check():
-    if min(idle(0,0xffffffff),idle(1,0xffffffff))<30:raise InterruptedError('已让出资源')
+    check_idle_channel()
+    if min(idle(0,0xffffffff),idle(1,0xffffffff))<minimum:raise InterruptedError('已让出资源')
  check.idle_process=True
  return check
 
@@ -140,6 +151,7 @@ def idle_run(command,*,guard,timeout,input=None,check=False,**options):
         operation=io.submit(child.communicate,input,timeout=timeout)
         while not wait([operation],timeout=.25).done:guard()
         out,err=operation.result()
+        guard()  # A short child may finish before the first polling tick.
     finally:
         if child.poll() is None:child.kill();child.wait()
  result=subprocess.CompletedProcess(command,child.returncode,out,err)

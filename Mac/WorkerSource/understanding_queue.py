@@ -119,6 +119,12 @@ MODEL_META='ll_understanding_model_meta_v1'
 MODEL_KINDS=('note','image','voice','article','share')
 MODEL_KINDS_SQL="('note','image','voice','article','share')"
 MODEL_RETRY_MS=60_000
+MODEL_TRANSIENT_ATTEMPTS=2
+MODEL_PERMANENT=frozenset(('protocol_error','duplicate_model_id','model_id_out_of_range','output_truncated'))
+MODEL_TRANSIENT=frozenset(('model_timeout','source_read_failed','process_failed'))
+MODEL_REASONS=MODEL_PERMANENT|MODEL_TRANSIENT|frozenset(('user_interrupted','privacy_revoked','vault_replaced',
+              'model_missing','model_integrity_failed','model_busy','no_valid_evidence','no_content_candidates',
+              'background_batch_timeout'))
 MODEL_LEASE_MS=10*60_000  # one claim; next launch can recover sooner under the process lock
 MODEL_SEED=512
 MODEL_MAX_PAGES=4096
@@ -140,6 +146,17 @@ def model_setup(c,version):
     c.execute(f"CREATE INDEX IF NOT EXISTS ll_understanding_model_status_v1 ON {MODEL_TABLE}(kind,state)")
     for idx,order in (('old','first_seq,ref'),('new','last_seq DESC,ref')):
         c.execute(f"CREATE INDEX IF NOT EXISTS ll_understanding_model_{idx}_v1 ON {MODEL_TABLE}(state,kind,{order},due)")
+    # A failed v5 page has no valid receipt at this offset. Recover only
+    # obsolete generic codes, not completed pages or interrupted cursors.
+    # The new adapter never writes these legacy reasons. Bound each sweep.
+    c.execute(f"CREATE INDEX IF NOT EXISTS ll_understanding_model_reason_v1 ON {MODEL_TABLE}(reason,state)")
+    c.execute(f"""UPDATE {MODEL_TABLE} SET due=0,attempts=0,state='pending',reason='fragment_policy_changed',owner=''
+        WHERE ref IN (SELECT ref FROM {MODEL_TABLE}
+        WHERE state IN ('failed','deferred') AND reason IN ('model_rejected','failed') LIMIT 32)""")
+    c.execute(f"""UPDATE {MODEL_TABLE} SET due=0,attempts=0,state='pending',reason='fragment_policy_changed',
+        pages=pages-1,missing=missing-1,owner=''
+        WHERE ref IN (SELECT ref FROM {MODEL_TABLE}
+        WHERE state='partial' AND reason='no_supported_spans' AND pages>=1 AND missing>=1 LIMIT 32)""")
     # These hooks run in the same transaction as the existing dirty-source
     # hooks; a projection sweep can drain its own queue without losing model jobs.
     desired={}
@@ -208,7 +225,10 @@ def model_claim(c,kinds,now,owner,retry=False):
     if retry:
         for kind in kinds:
             # Recover a bounded group without changing consent/visibility.
-            c.execute(f"""UPDATE {MODEL_TABLE} SET state='pending',due=0,attempts=0,reason='',offset=0,pages=0,missing=0
+            c.execute(f"""UPDATE {MODEL_TABLE} SET state='pending',due=0,attempts=0,reason='manual_retry',
+              offset=CASE WHEN state='failed' THEN offset ELSE 0 END,
+              pages=CASE WHEN state='failed' THEN pages ELSE 0 END,
+              missing=CASE WHEN state='failed' THEN missing ELSE 0 END
               WHERE ref IN (SELECT ref FROM {MODEL_TABLE} WHERE kind=? AND state IN ('failed','partial')
               ORDER BY first_seq,ref LIMIT 32)""",(kind,))
         c.execute(f"UPDATE {MODEL_META} SET model_blocked_until=0 WHERE id=1");blocked=0
@@ -237,15 +257,19 @@ def model_claim(c,kinds,now,owner,retry=False):
 def model_finish(c,job,owner,now,out):
     ref,_,seq,off,pages,missing,attempts=job
     status=out['status'];nxt=out.get('next_offset')
+    code=out.get('reason')
+    if not isinstance(code,str) or code not in MODEL_REASONS:code=None
     wait=0;state='pending'
-    if status=='model_unavailable':
+    if status in ('model_rejected','failed') or status=='cancelled' and code in MODEL_TRANSIENT:
+        attempts+=1
+        code=code or ('protocol_error' if status=='model_rejected' else 'source_read_failed')
+        state='failed' if code in MODEL_PERMANENT or attempts>=MODEL_TRANSIENT_ATTEMPTS else 'deferred'
+        wait=0 if state=='failed' else MODEL_RETRY_MS
+    elif status=='model_unavailable':
         state='deferred';wait=MODEL_RETRY_MS
         c.execute(f"UPDATE {MODEL_META} SET model_blocked_until=? WHERE id=1",(now+MODEL_RETRY_MS*10,))
     elif status in ('cancelled','paused'):
         state='pending';wait=MODEL_RETRY_MS
-    elif status in ('model_rejected','failed'):
-        attempts+=1;state='failed' if attempts>=MAX_ATTEMPTS else 'deferred'
-        wait=min(MODEL_RETRY_MS*(2**(attempts-1)),600_000)
     elif status in ('retired','extraction','source_changed'):
         state={'retired':'retired','extraction':'extraction','source_changed':'pending'}[status]
         if status=='source_changed':off=pages=missing=attempts=0
@@ -254,11 +278,12 @@ def model_finish(c,job,owner,now,out):
         if nxt is None:state='partial' if missing else 'ready'
         elif type(nxt) is int and off<nxt<=MODEL_MAX_OFFSET and pages<MODEL_MAX_PAGES:off=nxt
         else:state='partial';status='bounded'
+        if status=='no_supported_spans':code=code or 'no_valid_evidence'
         attempts=0
     else:
         # Unknown model-adapter statuses never represent completion.
         state='failed';status='adapter_status_unknown'
     c.execute(f"""UPDATE {MODEL_TABLE} SET state=?,reason=?,offset=?,pages=?,missing=?,attempts=?,due=?,owner=''
                 WHERE ref=? AND last_seq=? AND owner=? AND state='working'""",
-                (state,status,off,pages,missing,attempts,now+wait,ref,seq,owner))
+                (state,code or status,off,pages,missing,attempts,now+wait,ref,seq,owner))
     return state

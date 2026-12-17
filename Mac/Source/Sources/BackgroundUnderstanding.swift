@@ -12,6 +12,7 @@ import SwiftUI
         didSet {
             UserDefaults.standard.set(enabled,forKey:"backgroundUnderstandingOptIn")
             invalidate()
+            if !enabled {Archive.shared.suspend();LocalReportSchedule.shared.suspend()}
             counts=[:];next = .distantPast
         }
     }
@@ -38,10 +39,38 @@ import SwiftUI
 
     private struct Reply:Decodable {
         let state:String
+        let reason:String?
         let seeded:Bool
         let counts:[String:Int]
     }
 
+    nonisolated static func outcome(_ state:String?,reason:String?) -> (String,TimeInterval) {
+        switch state {
+        case "ready":return ("本段理解已保存，可回查原文",24)
+        case "partial":return ("部分段落已保存，空闲时继续处理",24)
+        case "extraction":return ("等待文字识别，尚未理解",24)
+        case "retired","empty":return ("本段没有可处理的原文",24)
+        case "source_window_too_long":return ("本段超出处理长度，保留原文待复核",60)
+        case "no_supported_spans":return ("未找到可靠的原文依据，未生成理解结果",60)
+        case "model_unavailable":return ("本机模型不可用；原文及规则档案继续保留",600)
+        case "failed","model_rejected","cancelled","paused","working":
+            switch reason {
+            case "model_timeout","background_batch_timeout":return ("本轮处理超时，保留已完成的段落",60)
+            case "vault_replaced","privacy_revoked":return ("资料库或授权发生变化，本轮已停止",120)
+            case "source_read_failed":return ("原文读取失败，等待重新核验",120)
+            case "model_busy":return ("模型正在使用，稍后继续",60)
+            case "model_missing","model_integrity_failed":return ("本机模型缺失或校验失败，原文已保留",600)
+            case "process_failed":return ("本机模型运行失败，等待重试",120)
+            case "output_truncated","duplicate_model_id","model_id_out_of_range","protocol_error","no_valid_evidence":
+                return ("模型结果未通过原文核验，保留原文",120)
+            case "no_content_candidates":return ("没有适合处理的原文片段",60)
+            default:
+                if state=="failed" || state=="model_rejected" {return ("本轮理解未通过，原文已保留",120)}
+                return ("后台理解已暂缓；从已保存的段落继续",60)
+            }
+        default:return ("后台理解暂不可用；原文未改动",120)
+        }
+    }
     private func startPressureMonitor() {
         guard pressure == nil else{return}
         let source=DispatchSource.makeMemoryPressureSource(eventMask:[.normal,.warning,.critical],queue:Self.pressureQueue)
@@ -59,11 +88,18 @@ import SwiftUI
 
     private func invalidate() {consentRevision += 1;stop()}
 
+    private func stillOwns(_ file:URL) -> Bool {
+        var held=stat(),named=stat()
+        return leaseFD>=0 && fstat(leaseFD,&held)==0 && lstat(file.path,&named)==0 &&
+               held.st_dev==named.st_dev && held.st_ino==named.st_ino && held.st_nlink==1 &&
+               (held.st_mode & S_IFMT)==S_IFREG && held.st_uid==getuid() && held.st_size==0
+    }
+
     private func stop() {
         monitor?.invalidate();monitor=nil;monitoredJournal=nil
         if let lease {
             // Remove only our unique marker from the verified encrypted volume.
-            if (try? Worker.checkStore()) != nil { _ = Darwin.unlink(lease.path) }
+            if (try? Worker.checkStore()) != nil && stillOwns(lease) { _ = Darwin.unlink(lease.path) }
         }
         lease=nil
         if leaseFD >= 0 {_ = Darwin.close(leaseFD);leaseFD = -1}
@@ -121,7 +157,7 @@ import SwiftUI
                 guard let log=self.monitoredJournal else{self.stop();return}
                 guard self.allowed(log,identity:identity),
                       (try? Worker.checkStore()) != nil,
-                      self.leaseFD>=0,futimes(self.leaseFD,nil)==0 else {
+                      self.stillOwns(file),futimes(self.leaseFD,nil)==0 else {
                     self.stop();return
                 }
             }
@@ -135,22 +171,13 @@ import SwiftUI
                 self.stop();self.busy=false
                 guard self.session==identity,Worker.vaultID==identity,self.consentRevision==generation else{return}
                 if let result,!result.counts.isEmpty {self.counts=result.counts}
-                switch result?.state {
-                case "model_unavailable":
-                    self.status="本机模型不可用；原文及规则档案继续保留"
-                    self.next=Date().addingTimeInterval(600)
-                case "cancelled","paused","working":
-                    self.status="后台理解已暂缓；从已保存的段落继续"
-                    self.next=Date().addingTimeInterval(60)
-                case "idle":
+                if result?.state == "idle" {
                     self.status=result?.seeded == true ? "等待新资料或下次重试" : "正在分批补齐历史任务"
                     self.next=Date().addingTimeInterval(result?.seeded == true ? 180:20)
-                case nil,"gate_unavailable":
-                    self.status="后台理解暂不可用；原文未改动"
-                    self.next=Date().addingTimeInterval(120)
-                default:
-                    self.status="本轮检查结束；模型结果可回查原文"
-                    self.next=Date().addingTimeInterval(24)
+                } else {
+                    let (message,delay)=Self.outcome(result?.state,reason:result?.reason)
+                    self.status=message
+                    self.next=Date().addingTimeInterval(delay)
                 }
             }
         }

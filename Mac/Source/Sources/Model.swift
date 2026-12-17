@@ -114,7 +114,7 @@ enum Worker {
     static var testBase: URL?
     static var base: URL { testBase ?? liveStore }
     static let queue = DispatchQueue(label: "LifeLogLocal.serial", qos: .utility)
-    @discardableResult static func call(_ command: String, _ args: [String] = [], input: Data = Data(), home: URL? = nil) throws -> Data {
+    @discardableResult static func call(_ command: String, _ args: [String] = [], input: Data = Data(), home: URL? = nil, idleLease:IdleWorkLease?=nil) throws -> Data {
         let control = ["vault-create","vault-lock","vault-open"].contains(command)
         if !control {try checkStore()}
         let sealed = !control && testBase == nil ? ["--vault-id",vaultID ?? ""] : []
@@ -131,11 +131,21 @@ enum Worker {
         }
         if control {p.currentDirectoryURL = URL(fileURLWithPath:"/")}
         p.standardInput = source; p.standardOutput = out; p.standardError = err
+        if let idleLease {
+            guard ["analyze","memory"].contains(command),args.contains("--auto"),input.isEmpty else {
+                throw Failure(message:"后台授权仅允许无输入的自动整理任务")
+            }
+            try idleLease.attach(source.fileHandleForWriting)
+            var env=ProcessInfo.processInfo.environment
+            env["LIFELOG_IDLE_CHANNEL"]="1"
+            p.environment=env
+        }
+        defer {idleLease?.detach(source.fileHandleForWriting)}
         try p.run()
         do {
             if !input.isEmpty { try source.fileHandleForWriting.write(contentsOf:input) }
         } catch { /* Report the worker error below. */ }
-        source.fileHandleForWriting.closeFile()
+        if idleLease == nil {source.fileHandleForWriting.closeFile()}
         let result = out.fileHandleForReading.readDataToEndOfFile()
         let why = err.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
@@ -324,7 +334,7 @@ final class Journal: NSObject, ObservableObject {
         default: break
         }
         if !canProcessStored || n.name == Notification.Name("com.apple.screenIsUnlocked") {
-            Task { @MainActor in BackgroundUnderstanding.shared.suspend() }
+            Task { @MainActor in BackgroundUnderstanding.shared.suspend();Archive.shared.suspend();LocalReportSchedule.shared.suspend() }
         }
         reconcile()
     }
@@ -350,7 +360,7 @@ final class Journal: NSObject, ObservableObject {
     }
     func pause() {
         paused.toggle()
-        if paused {Task { @MainActor in BackgroundUnderstanding.shared.suspend() }}
+        if paused {Task { @MainActor in BackgroundUnderstanding.shared.suspend();Archive.shared.suspend();LocalReportSchedule.shared.suspend() }}
         UserDefaults.standard.set(paused,forKey:"paused")
         reconcile()
         if !busy {refresh(scan:!paused && !inbox.isEmpty)}

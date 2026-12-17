@@ -42,7 +42,11 @@ def pages(c,data,limit=8):
                 p['policy_version']!=selector.VERSION or p['weight_sha256']!=selector.WEIGHT_SHA or
                 p['runtime_sha256']!=selector.RUNTIME_SHA or p['accepted_spans']!=len(p['evidence']) or
                 len(p['evidence'])>selector.MAX_PICKS+getattr(selector,'MAX_RECHECK',0)):return []
-            rows,nxt,status=getattr(selector,'semantic_window',selector.window)(text,offset)
+            if p.get('selection_revision') is None:
+                rows,nxt,status=getattr(selector,'semantic_window',selector.window)(text,offset)
+            elif p['selection_revision']==selector.SELECTION_REVISION:
+                rows,nxt,status=selector.selection_window(text,offset,root,channel)
+            else:return []
             if status!='ready' or nxt!=p['next_offset']:return []
             bounds={(a,b):q for a,b,q in rows}
             seen=set()

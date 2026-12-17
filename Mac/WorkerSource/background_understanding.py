@@ -59,14 +59,31 @@ def run(c,home,api,stats,args,payload,*,modules=None,clock_check=check_lease,max
     if not getattr(args,'vault_id',None):raise ValueError('后台理解只在已解锁的加密库运行')
     token,kinds=request(payload,queue)
     parent=getattr(args,'session_parent',None)
+    session=None
+    lease_file=None
     def lease():
-        clock_check(home,token,parent)
-        if modules is None and api.vault.checked_target(home,'statistics',args.vault_id)!=home:
-            raise ValueError('资料库已锁定或切换')
-    def progress(state,seeded):
-        return dict(state=state,seeded=seeded,counts=queue.model_status(c,kinds))
+        nonlocal session,lease_file
+        if modules is None:
+            try:
+                stamp=model.session_stamp(home,api,args)
+                if session is not None and stamp!=session:raise ValueError('vault_replaced')
+                session=stamp
+            except (OSError,ValueError) as e:raise model.Cancelled('vault_replaced') from e
+        try:
+            clock_check(home,token,parent)
+            marker=(home/('.understanding-lease-'+token)).lstat()
+            if lease_file is not None and not os.path.samestat(marker,lease_file):
+                raise ValueError('marker_replaced')
+            lease_file=marker
+        except (ValueError,OSError) as e:raise model.Cancelled('user_interrupted') from e
+    def progress(state,seeded,reason=None):
+        result=dict(state=state,seeded=seeded,counts=queue.model_status(c,kinds))
+        if reason in queue.MODEL_REASONS:result['reason']=reason
+        return result
     try:lease()
-    except (ValueError,OSError):return dict(state='paused',seeded=False,counts={})
+    except model.Cancelled as e:
+        return dict(state='paused',reason='vault_replaced' if e.args==('vault_replaced',) else 'user_interrupted',
+                    seeded=False,counts={})
     # Singleton for the scheduler, not a SQLite transaction held across
     # inference. An older interrupted claim is reclaimed under this file lock.
     try:fd=private_fd(home/'.understanding-scheduler.lock',create=True)
@@ -89,16 +106,16 @@ def run(c,home,api,stats,args,payload,*,modules=None,clock_check=check_lease,max
             db=(home/'LifeLog.sqlite3').as_uri()+'?mode=ro'
             def checkpoint():
                 if time.monotonic()>=deadline:raise model.Cancelled('background_batch_timeout')
+                lease()
                 try:
-                    lease()
                     # Read outside the adapter connection's write transaction so
                     # the current source-change trigger is visible while inference runs.
                     with contextlib.closing(sqlite3.connect(db,uri=True,timeout=.2)) as probe:
                         row=probe.execute(f"SELECT 1 FROM {queue.MODEL_TABLE} WHERE ref=? AND owner=? AND last_seq=? AND state='working'",
                                           (ref,token,seq)).fetchone()
-                    if not row:raise ValueError('来源已更正、隐藏或排除')
                 except (OSError,ValueError,sqlite3.Error) as e:
-                    raise model.Cancelled('background_gate_revoked') from e
+                    raise model.Cancelled('source_read_failed') from e
+                if not row:raise model.Cancelled('privacy_revoked')
             try:
                 checkpoint()
                 data=read_projection.extract(c,home,api,stats,ref)
@@ -113,16 +130,20 @@ def run(c,home,api,stats,args,payload,*,modules=None,clock_check=check_lease,max
                     # Adapter independently checks the input hash before writing; an
                     # exception here rolls back its writes together with the queue.
                     checkpoint()
-            except model.Cancelled:
-                c.rollback();out={'status':'cancelled'}
+            except model.Cancelled as e:
+                code=e.args[0] if e.args and type(e.args[0]) is str and e.args[0] in queue.MODEL_REASONS else 'user_interrupted'
+                c.rollback();out={'status':'cancelled','reason':code}
             except (ValueError,OSError,sqlite3.Error):
-                c.rollback();out={'status':'failed'}
+                c.rollback();out={'status':'failed','reason':'source_read_failed'}
             finally:
                 if hasattr(args,'background_checkpoint'):del args.background_checkpoint
             # Do not hold a DB transaction across pages or an inference call.
+            if out.get('reason')=='vault_replaced':
+                c.rollback()
+                return dict(state='paused',reason='vault_replaced',seeded=seeded,counts={})
             queue.model_finish(c,job,token,api.now(),out)
             c.commit()
             if out['status'] not in ('ready','partial','no_supported_spans','empty','source_window_too_long'):
                 break
-        return progress(out['status'],seeded)
+        return progress(out['status'],seeded,out.get('reason'))
     finally:os.close(fd)

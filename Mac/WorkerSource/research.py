@@ -436,10 +436,10 @@ def run(con,home,args,payload,api):
     if mode=="example":
         require(set(payload)=={"mode"})
         return finite_examples()
-    if mode in ("theme_timeline","event_windows"):
+    if mode in ("theme_timeline","event_windows","switchbacks"):
         module=observation_module()
         stats=stats_module()
-        fn=module.timeline if mode=="theme_timeline" else module.windows
+        fn={"theme_timeline":module.timeline,"event_windows":module.windows,"switchbacks":module.switchbacks}[mode]
         return {mode:fn(con,api,stats,payload)}
     if mode=="analyze":
         require(set(payload)=={"mode","study_id"} and isinstance(payload["study_id"],str)

@@ -27,9 +27,9 @@ recognition.py research.py research_observations.py research_visibility.py
 retention_evidence.py statistics.py trade_intake.py trade_lifecycle.py trade_observed.py
 trade_replay.py understanding_model.py understanding_queue.py understandings.py vault.py
 install_inventory.py""".split())
-# CP40-R1 modules are part of the verified running candidate only. Do not
+# CP40 candidate modules are part of the verified running bundle only. Do not
 # increase the set of legacy bundles eligible for an automatic move.
-CURRENT_RESOURCES = frozenset({"grounded_relations.py", "meaning.py", "statistics_daily.py"})
+CURRENT_RESOURCES = frozenset({"grounded_relations.py", "meaning.py", "related_evidence.py", "statistics_daily.py"})
 
 
 class Refused(Exception):

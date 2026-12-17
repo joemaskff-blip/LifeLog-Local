@@ -15,7 +15,7 @@ cp "$root/Mac/Source/Sources/Smoke.swift" "$stage/Mac/Source/Sources/"
 cp "$root"/Mac/WorkerSource/*.py "$root"/Mac/WorkerSource/timeline.html "$resource/"
 cp "$root"/Mac/Assets/Check.png "$resource/Check.png"
 cp "$root"/Mac/Assets/Check.png "$stage/Mac/Assets/"
-cp "$root"/Mac/test*.py "$stage/Mac/"
+cp "$root"/Mac/test*.py "$root"/Mac/bench_cp40_r2_selection.py "$stage/Mac/"
 for support in external_read.py external_analysis_package.py verify_synthetic_restore.py local_vault_read.py local_typed_views.py cp13_tunnel_bridge.py notion_projection_sync.py; do
   if [ -f "$root/Tools/$support" ]; then cp "$root/Tools/$support" "$stage/Tools/"; fi
 done

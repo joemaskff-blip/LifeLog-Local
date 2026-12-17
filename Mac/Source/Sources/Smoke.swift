@@ -9,6 +9,17 @@ extension Worker {
             else {throw Failure(message:"离屏整理范围错误")}
         }
         print("PASS · 锁屏、息屏、睡眠、会话隔离与退出授权")
+        for state in ["model_rejected","failed","unknown","no_supported_spans"] {
+            let (text,_)=BackgroundUnderstanding.outcome(state,reason:nil)
+            guard !text.contains("已保存") else {throw Failure(message:"未通过的理解结果被标记为成功")}
+        }
+        let lease=IdleWorkLease(),pipe=Pipe()
+        try lease.attach(pipe.fileHandleForWriting)
+        lease.revoke()
+        guard !lease.valid,(try? lease.attach(Pipe().fileHandleForWriting))==nil,
+              pipe.fileHandleForReading.readDataToEndOfFile().isEmpty
+        else {throw Failure(message:"已撤销的后台任务再次获得授权")}
+        print("PASS · 后台撤权、禁重启与模型失败状态")
         let paragraph=String(repeating:"网页上的长段文字用于验证新闻提取结果。",count:8)
         guard Article.link(URL(string:"https://news.example.org/story?utm=123#part")!)=="https://news.example.org/story",
               Article.link(URL(string:"https://news.example.org/path?token=secret")!)==nil,

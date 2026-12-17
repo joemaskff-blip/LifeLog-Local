@@ -23,7 +23,7 @@ private struct Request:Encodable {
  @Published var selected:MemoryRow?
  @Published var offset=0
  @Published var automatic = !UserDefaults.standard.bool(forKey:"memoryOff"){
-    didSet{UserDefaults.standard.set(!automatic,forKey:"memoryOff")}
+    didSet{UserDefaults.standard.set(!automatic,forKey:"memoryOff");if !automatic {Archive.shared.suspend()}}
  }
  func load(_ reserve:Int,id:String?=nil,skip:Int=0,mode:String="search"){
    guard !busy else{return}

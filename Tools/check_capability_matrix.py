@@ -26,6 +26,15 @@ for row in d['r1_capabilities']:
         path=(root/f).resolve()
         if not path.is_relative_to(root) or not path.is_file():
             raise ValueError(f'missing R1 evidence: {row["capability"]}: {f}')
+if 'r2_40005_review' in d:
+    review=d['r2_40005_review']
+    assert review['build']==40005 and review['device_verified'] is False
+    assert re.fullmatch('[0-9a-f]{40}', review['parent'])
+    assert set(review['validation'])=={'selection','relationships_and_reports','availability_and_idle','behavior_evidence'}
+    for f in [review['notes'],*review['validation'].values()]:
+        p=(root/f).resolve()
+        if not p.is_relative_to(root) or not p.is_file():
+            raise ValueError(f'missing CP40-R2 candidate evidence: {f}')
 assert len(d['known_unimplemented'])==7
 assert all(not row['device_verified'] and row['status']=='not_implemented' for row in d['known_unimplemented'])
 parser=argparse.ArgumentParser(description=__doc__)

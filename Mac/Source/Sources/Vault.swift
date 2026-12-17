@@ -7,7 +7,10 @@ extension Worker {
         testVaultRoot ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/LifeLogVault")
     }
     static var liveStore: URL {vaultRoot.appendingPathComponent("Unlocked/Records")}
-    static var vaultID: String?
+    private static var generation:[String]?
+    static var vaultID: String? {
+        didSet { generation=vaultID.flatMap {try? storeGeneration($0)} }
+    }
     static var lockFD: Int32 = -1
     struct Opened: Decodable { let identity: String }
 
@@ -38,15 +41,36 @@ extension Worker {
         return String(held.st_ino)
     }
 
+    // Pin physical identities at unlock, never lexical spellings (/var and
+    // /private/var can refer to the same directory). No redirects below the
+    // vault root, and a copied marker with the same text is not a new grant.
+    private static func storeGeneration(_ identity:String) throws -> [String] {
+        _ = try sessionInode(lockFD)
+        let failure=Failure(message:"加密卷未就绪或已变化。已停止读写，请重新打开 LifeLog。")
+        let mount=vaultRoot.appendingPathComponent("Unlocked")
+        let marker=liveStore.appendingPathComponent(".lifelog-id")
+        var container=stat(),volume=stat(),store=stat(),named=stat(),held=stat()
+        guard identity.utf8.count==32,
+              lstat(vaultRoot.path,&container)==0,(container.st_mode & S_IFMT)==S_IFDIR,
+              lstat(mount.path,&volume)==0,(volume.st_mode & S_IFMT)==S_IFDIR,
+              lstat(liveStore.path,&store)==0,(store.st_mode & S_IFMT)==S_IFDIR,
+              container.st_dev != volume.st_dev,volume.st_dev==store.st_dev,
+              lstat(marker.path,&named)==0,(named.st_mode & S_IFMT)==S_IFREG,
+              named.st_nlink==1,named.st_size==32,named.st_dev==store.st_dev,
+              named.st_uid==getuid() else {throw failure}
+        let fd=Darwin.open(marker.path,O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard fd>=0 else {throw failure}
+        defer { _=Darwin.close(fd) }
+        var bytes=[UInt8](repeating:0,count:33)
+        guard fstat(fd,&held)==0,held.st_dev==named.st_dev,held.st_ino==named.st_ino,
+              Darwin.read(fd,&bytes,33)==32,bytes.prefix(32).elementsEqual(identity.utf8)
+        else {throw failure}
+        return [container,volume,store,held].map {String($0.st_dev)+":"+String($0.st_ino)}
+    }
     static func checkStore() throws {
         if testBase != nil {return}
-        _ = try sessionInode(lockFD)
-        var container = stat(), store = stat()
-        guard let identity = vaultID, !identity.isEmpty,
-              lstat(vaultRoot.path,&container)==0, lstat(liveStore.path,&store)==0,
-              container.st_dev != store.st_dev, (store.st_mode & S_IFMT) == S_IFDIR,
-              (try? String(contentsOf:liveStore.appendingPathComponent(".lifelog-id"),encoding:.ascii)) == identity
-        else {throw Failure(message:"加密卷未就绪。已停止读写，请重新打开 LifeLog。")}
+        guard let identity=vaultID,let generation,try storeGeneration(identity)==generation
+        else {throw Failure(message:"加密卷未就绪或已切换。已停止读写，请重新打开 LifeLog。")}
     }
     static func closeVault() throws {
         guard vaultID != nil else {return}
@@ -159,6 +183,19 @@ extension Worker {
         try claimSession()
         let setup=try call("vault-create",input:key,home:vaultRoot)
         vaultID=try decode.decode(Opened.self,from:setup).identity
+        try checkStore()
+        // Synthetic encrypted volume only: same bytes cannot authorize a
+        // replaced file, nor may a symlink redirect to the original marker.
+        let marker=liveStore.appendingPathComponent(".lifelog-id")
+        let held=liveStore.appendingPathComponent(".held-test-identity")
+        try fm.moveItem(at:marker,to:held)
+        try fm.copyItem(at:held,to:marker)
+        guard (try? checkStore())==nil else {throw Failure(message:"标记文件替换未被识别")}
+        try fm.removeItem(at:marker)
+        try fm.createSymbolicLink(at:marker,withDestinationURL:held)
+        guard (try? checkStore())==nil else {throw Failure(message:"链接标记未被拒绝")}
+        try fm.removeItem(at:marker)
+        try fm.moveItem(at:held,to:marker)
         try checkStore()
         // A draining worker must block detach, even if a UI busy flag is stale.
         do {
