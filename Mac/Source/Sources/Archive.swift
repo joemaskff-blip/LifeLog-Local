@@ -88,7 +88,6 @@ struct ArchiveInfo:Decodable {
  var resumeDay:String?
  var previousBrief=Date.distantPast,todayBrief=Date.distantPast
  var lastIndex=Date.distantPast
- var lastSemantic=Date.distantPast
  var next=Date.distantPast
  func step(_ log:Journal,day:String?=nil,retry:Bool=false,manual:Bool=false,summary:String?=nil){
    guard MemoryStore.active==0,enabled,!busy,!BackgroundUnderstanding.shared.busy,!log.paused,Worker.vaultID != nil,
@@ -97,9 +96,10 @@ struct ArchiveInfo:Decodable {
    if !manual && !retry && day==nil && (!cool || !log.canProcessStored || LifeLogIdleSeconds()<90) {
       status="等待空闲与正常温度";next=Date().addingTimeInterval(10);return
    }
-   let idle=LifeLogIdleSeconds()>=90 && Date().timeIntervalSince(lastSemantic)>=900
+   // Check freshness on each permitted idle archive pass. The worker
+   // reuses matching receipts and vector proposals; never read stale links.
+   let idle=LifeLogIdleSeconds()>=90
    let match=semantic && cool && (manual || idle) && log.canProcessStored && day==nil
-   if match {lastSemantic=Date()}
    var extra=[String]()
    if let summary {
       guard cool else {status="低电量模式或温度偏高，暂缓总结";return}

@@ -27,6 +27,8 @@ enum Similar {
             }
         }
     }
-    FileHandle.standardOutput.write(try JSONEncoder().encode(Array(edges.sorted{$0[2]>$1[2]}.prefix(5))))
+    // At most 496 edges for 32 inputs. The worker rejects duplicates,
+    // unsupported and web-only candidates before the five-result limit.
+    FileHandle.standardOutput.write(try JSONEncoder().encode(edges.sorted{$0[2]>$1[2]}))
  }
 }

@@ -7,7 +7,7 @@ import hashlib
 import re
 import unicodedata
 
-VERSION='related-r2-v3'
+VERSION='related-r2-v4'
 WINDOW=7
 RECENT=3
 RESERVE=4
@@ -176,6 +176,60 @@ def priority(groups):
     return preferred
 
 
+_NAME=re.compile(r'(?=.{5,32}$)(?=.*[a-z][A-Z])[A-Za-z][A-Za-z0-9_-]*$')
+_FIELD_NAME=re.compile(r'(?:项目|工程|文稿|相册|文件夹|工作区)[：:]\s*([一-鿿A-Za-z0-9_-]{4,32})$')
+_OPTION=re.compile(r'(?:如果|当|询问|允许|每次|始终|仅在|默认|是否|自动|保留|使用|选择|启用|关闭|显示|隐藏|输出|保存|同步|备份)')
+_COMMON={'android','iphone','ipad','macos','windows','icloud','google','chrome','safari','youtube',
+         'onedrive','dropbox','chatgpt','openai','github','whatsapp','appstore','wechat','tiktok',
+         'javascript','settings','airdrop','appclip','shortcuts','itunes','facetime','appstore'}
+def configuration(row):
+    """An exact standalone name plus two distinct option captions. No state inference."""
+    if row['kind']!='image':return None
+    names=set();fields=set()
+    for line in row['excerpt'].splitlines():
+        v=line.strip()
+        match=_FIELD_NAME.fullmatch(v)
+        if match or _NAME.fullmatch(v):
+            n=match[1] if match else v
+            if n.lower() not in _COMMON and len(set(n.lower()))>=4:names.add(n)
+        if (6<=len(v)<=32 and _OPTION.match(v) and len(set(v))>=5
+                and re.fullmatch('[一-鿿]+',v) and not UI.search(v)):
+            fields.add(v)
+    if len(names)!=1 or len(fields)<2:return None
+    return next(iter(names)),fields
+
+
+def shared_config(x,y):
+    left=configuration(x);right=configuration(y)
+    if not left or not right or left[0]!=right[0]:return None
+    if abs(x['at']-y['at'])<=90000 or x['excerpt']==y['excerpt']:return None
+    if x.get('digest') and x['digest']==y.get('digest'):return None
+    # Captures differing only by status bar, whitespace, a clock or a number
+    # are not two independently informative observations.
+    strip=lambda v:set(re.findall(r'[一-鿿]{3,}|[a-zA-Z]{4,}',v['excerpt']))
+    if len(strip(x)^strip(y))<2:return None
+    options=sorted(left[1]&right[1],key=lambda s:(-len(s),s))
+    for i,opt in enumerate(options):
+        for other in options[i+1:]:
+            if (other not in opt and len(opt)+len(other)>=14
+                    and opt[:2]!=other[:2]):
+                return left[0],opt,other
+    return None
+
+
+def reserve_pairs(rows):
+    """Use spare slots only. Index a bounded set, never scan all archive pairs."""
+    index=defaultdict(list)
+    for row in rows:
+        config=configuration(row)
+        if config:index[config[0]].append(row)
+    for name in sorted(index,key=lambda n:(-max(r['at'] for r in index[n]),n)):
+        candidates=sorted(index[name],key=lambda r:(r['at'],r['id']))
+        if not 2<=len(candidates)<=12:continue
+        matches=[(x,y) for j,y in enumerate(candidates) for x in candidates[:j] if shared_config(x,y)]
+        if matches:yield max(matches,key=lambda p:p[1]['at']-p[0]['at'])
+
+
 def choose(rows,recent_days=None):
     """Group before *any* selection cap. Exact copies share one processing slot;
     object duplicates and continuous page captures are not independent visits.
@@ -225,7 +279,8 @@ def choose(rows,recent_days=None):
         buckets[row['kind']][row['day']].append(row)
     # Bound work even for a very large single day, interleave buckets.
     queues=[q for by_day in buckets.values() for q in by_day.values()]
-    preferred=priority(islice((q[i] for i in range(64) for q in queues if i<len(q)),512))
+    pool=list(islice((q[i] for i in range(64) for q in queues if i<len(q)),512))
+    preferred=priority(pool)
     for by_day in buckets.values():
         for day,q in by_day.items():
             if recent_days is not None and day not in recent_days:
@@ -252,6 +307,27 @@ def choose(rows,recent_days=None):
                         historical[kind]+=1
                     out.append(queue.popleft());counts[kind]+=1
         if len(out)==before:break
+    selected_ids={r['id'] for r in out}
+    reserved=0
+    # Recover a non-web counterpart lost to a day quota, without
+    # crowding out recency slots or admitting more pages from one site.
+    selected_terms=defaultdict(set)
+    for item in out:
+        for key in anchors(item['excerpt']):
+            if topical(key):selected_terms[key].add(item['kind'])
+    for item in pool:
+        kind=item['kind']
+        if len(out)>=CAP or reserved>=RESERVE:break
+        if kind=='web' or item['id'] in selected_ids or item['id'] not in preferred or counts[kind]>=16:continue
+        if not any(selected_terms.get(key,set())-{kind} for key in anchors(item['excerpt'])):continue
+        selected_ids.add(item['id']);out.append(item);counts[kind]+=1;reserved+=1
+        if recent_days is not None and item['day'] not in recent_days:historical[kind]+=1
+    for pair in reserve_pairs(pool):
+        add=[r for r in pair if r['id'] not in selected_ids]
+        if not add or len(out)+len(add)>CAP or reserved+len(add)>RESERVE or counts['image']+len(add)>16:continue
+        for r in add:
+            selected_ids.add(r['id']);out.append(r);counts[r['kind']]+=1;reserved+=1
+            if recent_days is not None and r['day'] not in recent_days:historical[r['kind']]+=1
     return out,dict(eligible=sum(by_kind.values()),independent_texts=len(exact),clusters=len(groups),
                     input_sources=dict(by_kind),selected_sources=dict(counts),historical_sources=dict(historical),selected=len(out))
 
@@ -289,6 +365,21 @@ def pairs(rows,native_edges):
                 a,b=left['excerpt'],right['excerpt']
                 if (a in b or b in a) and not CUES.search(a.replace(b,'') if b in a else b.replace(a,'')):
                     continue
+            score=scores.get((i,j))
+            if left['kind']==right['kind']=='image':
+                delta=abs(left['at']-right['at'])
+                if delta<=90000 or score is None:continue
+                config=shared_config(left,right)
+                if config and score>=60:
+                    name,first,second=config
+                    note=f'两张截图均出现「{name}」「{first}」「{second}」。仅说明配置文字重合，不能确定选项是否启用或操作是否完成。'
+                    ranked.append(((True,False,-score,-len(first+second),delta,i,j),
+                                   ('configuration',name),dict(first=left,second=right,score=score,reason=note,delta_ms=delta,
+                                   common_context=sorted(set(left.get('context',())) & set(right.get('context',()))))))
+                    continue
+                # An option by itself is not a topic. A separate substantive
+                # title elsewhere remains eligible for ordinary matching.
+                if _OPTION.match(shared(left['excerpt'],right['excerpt'])):continue
             compound=keys_by_row[i] & keys_by_row[j]
             anchor=shared(left['excerpt'],right['excerpt'])
             strong,cut=lexical_link(left['excerpt'],right['excerpt'],compound)
@@ -296,7 +387,16 @@ def pairs(rows,native_edges):
             elif anchor.isascii():continue
             # A vector, timing, domain or common app alone never authorizes a link.
             strength=len(anchor.replace(' ',''))
-            score=scores.get((i,j))
+            # A repeated app-trigger caption or identical short utterance
+            # in the same recording burst is not independent corroboration.
+            if left['kind']==right['kind']=='image' and any(
+                    anchor in line and re.search('已打开|已关闭|已启动|已退出',line)
+                    for line in left['excerpt'].splitlines()):continue
+            if (left['kind']==right['kind'] and left['kind'] in ('note','voice')
+                    and abs(left['at']-right['at'])<=90000 and strength<9
+                    and not short_action(anchor,left['excerpt'],right['excerpt'],score)
+                    and not CUES.search(left['excerpt'].replace(anchor,'')+right['excerpt'].replace(anchor,''))):
+                continue
             if anchor and not cut and template_only(anchor,left['excerpt'],right['excerpt']):continue
             if not all(anchor in x['excerpt'].lower() for x in (left,right)):continue
             if cut and (score is None or score<60 or 'image' not in (left['kind'],right['kind'])):continue
