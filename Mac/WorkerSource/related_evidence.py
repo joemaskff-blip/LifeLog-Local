@@ -7,7 +7,7 @@ import hashlib
 import re
 import unicodedata
 
-VERSION='related-r2-v4'
+VERSION='related-r2-v5'
 WINDOW=7
 RECENT=3
 RESERVE=4
@@ -230,6 +230,65 @@ def reserve_pairs(rows):
         if matches:yield max(matches,key=lambda p:p[1]['at']-p[0]['at'])
 
 
+# Restrict web-to-web matching to structured credits. A matching domain,
+# navigation, search query or repeated tab title cannot establish a topic.
+_CREDIT = re.compile(
+    r'(?P<title>[^|｜\n]{3,180})[|｜]\s*'
+    r'(?P<author>[A-Z][a-z]{1,24}(?: [A-Z][a-z]{1,24}){1,3}|[一-鿿]{2,5})'
+    r'\s*(?P<role>著(?:作)?(?=\s|$)|\[[^\]\n]{3,80}\]\s*[|｜]|[|｜]\s*(?:download on |出版))')
+_GENERIC_WORDS = set('audiobook collection introduction complete official download illustrated '
+                     'international university publishing essential beginners handbook advanced '
+                     'guidebook textbook paperback hardcover annotated adventure adventures'.split())
+
+
+def credit(text):
+    m = _CREDIT.match(text)
+    if not m or re.search(r'搜索|search\b|results\b|登录|注册|[?？]', text, re.I):
+        return
+    name = m['author']
+    if m['role'].startswith('['):
+        alias = m['role'].split(']')[0][1:]
+        if sorted(re.findall(r'[a-z一-鿿]+', alias.lower())) != sorted(name.lower().split()):
+            return
+    quoted = re.search('《([^》]+)》', m['title'])
+    title = (quoted[1] if quoted else m['title']).strip()
+    if name.lower() in title.lower() or BOILER.search(title):
+        return
+    terms = {w.lower() for w in re.findall(r'\b[A-Za-z]{8,32}\b|[一-鿿]{4,16}', title)}
+    return name, title, terms - _GENERIC_WORDS, m['role'].startswith('著')
+
+
+def work_link(a, b):
+    if not a or not b or a[0] != b[0] or a[3] == b[3]:
+        return
+    if a[1].lower() in b[1].lower() or b[1].lower() in a[1].lower():
+        return
+    terms = a[2] & b[2]
+    if terms:
+        return a[0], max(terms, key=lambda t: (len(t), t))
+
+
+def work_candidates(pool):
+    # One best pair per byline, bounded independently of the number of captures.
+    authors = defaultdict(list)
+    for r in pool:
+        if r['kind'] != 'web':
+            continue
+        info = credit(r['excerpt'])
+        if info and len(authors[info[0]]) < 24:
+            authors[info[0]].append((r, info))
+    for works in authors.values():
+        matches = []
+        for j, (y, b) in enumerate(works):
+            for x, a in works[:j]:
+                if abs(x['at']-y['at']) <= 90000 or not work_link(a, b):
+                    continue
+                matches.append((x, y))
+        if matches:
+            yield max(matches, key=lambda p: (max(r['web_days'] for r in p),
+                       max(r['at'] for r in p), min(r['at'] for r in p)))
+
+
 def choose(rows,recent_days=None):
     """Group before *any* selection cap. Exact copies share one processing slot;
     object duplicates and continuous page captures are not independent visits.
@@ -261,6 +320,7 @@ def choose(rows,recent_days=None):
             group['occurrences']+=1
         if obj:group['objects'].add(obj)
         group['last'][identity]=at
+        if kind=='web':group.setdefault('web_dates',set()).add(day)
         group['sources'].add(kind)
         group['origins'].append(key)
         old=group.get('representative')
@@ -276,6 +336,7 @@ def choose(rows,recent_days=None):
         row=group['representative']
         row.update(first_at=group['first_at'],last_at=group['last_at'],occurrences=group['occurrences'],
                    origins=group['origins'],sources=sorted(group['sources']))
+        if row['kind']=='web':row['web_days']=len(group['web_dates'])
         buckets[row['kind']][row['day']].append(row)
     # Bound work even for a very large single day, interleave buckets.
     queues=[q for by_day in buckets.values() for q in by_day.values()]
@@ -288,6 +349,18 @@ def choose(rows,recent_days=None):
             by_day[day]=deque(sorted(q,key=lambda r:r['id'] not in preferred))
     # One per occupied kind/day per round. No padding with weak records.
     out=[];counts=Counter();historical=Counter()
+    # Reserve at most two web slots, preserving the normal historical
+    # cross-source slot and the overall 8-web / 32-record budgets.
+    for pair in work_candidates(pool):
+        out.extend(pair)
+        counts['web']+=2
+        if recent_days is not None:
+            historical['web']+=sum(r['day'] not in recent_days for r in pair)
+        ids={r['id'] for r in pair}
+        for day,q in buckets['web'].items():
+            buckets['web'][day]=deque(r for r in q if r['id'] not in ids)
+        break
+    historical_web_limit=historical['web']+1
     recent_counts={kind:sum(len(q) for day,q in by_day.items() if recent_days is None or day in recent_days)
                    for kind,by_day in buckets.items()}
     days=sorted({d for by_day in buckets.values() for d in by_day},reverse=True)
@@ -299,7 +372,7 @@ def choose(rows,recent_days=None):
                 queue=buckets[kind][day]
                 if queue and counts[kind]<(8 if kind=='web' else 16):
                     if recent_days is not None and day not in recent_days and kind=='web':
-                        if historical[kind]>=1:continue
+                        if historical[kind]>=historical_web_limit:continue
                         historical[kind]+=1
                     elif recent_days is not None and day not in recent_days:
                         limit=min(MAX_HISTORY_PER_KIND,RESERVE-recent_counts.get(kind,0))
@@ -360,7 +433,21 @@ def pairs(rows,native_edges):
         for i,left in enumerate(rows[:j]):
             if left['id']==right['id'] or left['excerpt']==right['excerpt']:continue
             if left.get('digest') and left['digest']==right.get('digest'):continue
-            if left['kind']==right['kind']=='web':continue
+            if left['kind']==right['kind']=='web':
+                link=work_link(credit(left['excerpt']),credit(right['excerpt']))
+                delta=abs(left['at']-right['at'])
+                if not link or delta<=90000:continue
+                name,term=link
+                note=f'两个不同标题均署名「{name}」，共有主题词「{term}」。'
+                for side in (left,right):
+                    days=side.get('web_days',1)
+                    if days>1:
+                        note+=f'《{credit(side["excerpt"])[1][:54]}》在 {days} 个归档日出现。'
+                note+='依据标题原文，不能确认阅读、下载或收听。'
+                ranked.append(((True,True,0,-len(term),delta,i,j),
+                    ('credit',name),dict(first=left,second=right,score=None,reason=note,
+                        delta_ms=delta,common_context=[])))
+                continue
             if left['kind']==right['kind'] and abs(left['at']-right['at'])<=90000:
                 a,b=left['excerpt'],right['excerpt']
                 if (a in b or b in a) and not CUES.search(a.replace(b,'') if b in a else b.replace(a,'')):
