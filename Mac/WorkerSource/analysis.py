@@ -17,6 +17,7 @@ _spec=importlib.util.spec_from_file_location('_ll_daily_meaning',Path(__file__).
 meaning=importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(meaning)
 related_evidence=meaning.module("related_evidence")
+recap=meaning.module("recap")
 # Additive coordinates only on newly materialized selections. CP37's commit
 # dirties just that day, not every old archive on upgrade.
 VERSION=5
@@ -490,7 +491,7 @@ def _scope(c,api):
     return [related_evidence.VERSION,privacy,days]
 
 
-def related_rows(c,home,api,root,d,signature,guard=None):
+def related_rows(c,home,api,root,d,signature,guard=None,activity=None):
     """Return only current, allowed text for committed archive members.
     Do not throw out an entire day because one unrelated item was hidden.
     Use the same event-specific OCR / ASR priority as Memory and Atlas.
@@ -521,6 +522,11 @@ def related_rows(c,home,api,root,d,signature,guard=None):
                       excerpt=related_evidence.excerpt(text),context=context,digest=e['digest'],
                       page=digest(page.encode()) if page else '',
                       cluster=related_evidence.fingerprint(' '.join(text.split()))))
+    if activity is not None:
+        opens=recap.collect(events,api.string_at,
+            lambda e:states.get(e['id']) not in ('隐藏','排除','纠正'),
+            meaning.stats.eligible_flags,day)
+        activity.update(recap.activity(opens,out,api.string_at,related_evidence))
     return out
 
 
@@ -544,17 +550,19 @@ def similar(home,api,root,runner=subprocess.run,c=None,guard=None):
     scope=_scope(c,api)
     if not scope:raise ValueError('visibility changed')
     if _cached_related(c,api,root,scope):return
-    candidates=[];updates=[]
+    candidates=[];updates=[];activities={}
     for d,signature in scope[2]:
         if guard:guard()
         stamp=digest(encode([*scope[:2],d,signature]).encode())
         prior=c.execute("SELECT checksum,payload FROM ll_related_cache_r2 WHERE stamp=?",(stamp,)).fetchone()
         if prior and digest(prior[1].encode())==prior[0]:
-            partial=json.loads(prior[1])
+            partial,activity=json.loads(prior[1])
         else:
-            partial=related_rows(c,home,api,root,d,signature,guard)
-            raw=encode(partial)
+            activity={}
+            partial=related_rows(c,home,api,root,d,signature,guard,activity)
+            raw=encode([partial,activity])
             if len(raw.encode())<=4<<20:updates.append((d,stamp,digest(raw.encode()),raw))
+        activities[dayname(d)]=activity
         candidates.extend(partial)
     recent={dayname(d) for d,_ in scope[2][:related_evidence.RECENT]}
     rows,metrics=related_evidence.choose(candidates,recent_days=recent)
@@ -572,7 +580,7 @@ def similar(home,api,root,runner=subprocess.run,c=None,guard=None):
         raw=encode(edges);updates.append((-1,key,digest(raw.encode()),raw))
     pairs=related_evidence.pairs(rows,edges)
     if guard:guard()
-    raw=encode(dict(key=key,count=len(rows),metrics=metrics,at=api.string_at(api.now()),pairs=pairs)).encode()
+    raw=encode(dict(key=key,count=len(rows),metrics=metrics,activities=activities,themes=recap.themes(candidates,related_evidence,activities),at=api.string_at(api.now()),pairs=pairs)).encode()
     # A crash between file replacement and receipt commit leaves no readable
     # unverified result. Retry with the last trusted stamps on the next run.
     with c:
@@ -650,6 +658,13 @@ def center(c,home,api,day):
     elif brief['stale']:
         brief['text']=''
     if related:
+        # Never return raw cached evidence or other days' private recaps.
+        related=dict(related)
+        item=related.pop('activities',{}).get(day)
+        if item and archive_sources_visible(c,item['refs']):
+            brief['observed']=item['lines']
+        related['topics']=[line for topic in related.pop('themes',[])
+                           if archive_sources_visible(c,topic['refs']) for line in topic['lines']]
         allowed=[]
         for pair in related.get('pairs',[]):
             refs=[ref for k in ('first','second') for ref in pair[k]['origins']+pair[k]['context']]

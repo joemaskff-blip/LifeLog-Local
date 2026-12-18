@@ -29,7 +29,7 @@ trade_replay.py understanding_model.py understanding_queue.py understandings.py 
 install_inventory.py""".split())
 # CP40 candidate modules are part of the verified running bundle only. Do not
 # increase the set of legacy bundles eligible for an automatic move.
-CURRENT_RESOURCES = frozenset({"grounded_relations.py", "meaning.py", "related_evidence.py", "statistics_daily.py"})
+CURRENT_RESOURCES = frozenset({"grounded_relations.py", "meaning.py", "related_evidence.py", "recap.py", "statistics_daily.py"})
 
 
 class Refused(Exception):

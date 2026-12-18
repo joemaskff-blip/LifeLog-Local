@@ -145,7 +145,7 @@ class InstallLifecycle(unittest.TestCase):
         added.unlink()
         # New code in the currently running bundle does not authorize moving
         # an old bundle that happens to contain a file with that same name.
-        for name in ("meaning.py", "related_evidence.py"):
+        for name in ("meaning.py", "related_evidence.py", "recap.py"):
             fixture = self.old / "Contents/Resources" / name
             fixture.write_text("# foreign data")
             self.assertIsNone(self.ticket())

@@ -980,13 +980,14 @@ private struct Pipeline:Decodable {
  struct Site:Decodable {let host:String;let ms:Int}
  struct Excerpt:Decodable {let id,day,label,excerpt:String;let at,occurrences:Int}
  struct Pair:Decodable {let first,second:Excerpt;let score:Int?;let reason:String}
- struct Related:Decodable {let count:Int;let at:String;let pairs:[Pair]}
+ struct Related:Decodable {let count:Int;let at:String;let pairs:[Pair];let topics:[String]?}
  let day:String
  let records,days,dirty,done,empty,failed,pending:Int
  let web:[Site]
  let related:Related?
  struct Brief:Decodable {
     let text,at,status:String
+    let observed:[String]?
     let stale,ready:Bool
     let links:[String]
     let articles:Int
@@ -1140,6 +1141,16 @@ private struct ProcessingCenter:View {
         Text("Qwen3 1.7B · 本机离线 · 先整理分时摘录，再生成全天回顾。模型可能误读，请对照原文。").font(.caption).foregroundStyle(.secondary)
         if let d=data,d.day==dayKey(date) {
             let b=d.brief
+            if let lines=b.observed,!lines.isEmpty {
+                Text("当天活动").fontWeight(.medium)
+                Text(verbatim:lines.joined(separator:"\n")).textSelection(.enabled).lineSpacing(5)
+                Text("按前台记录、采样标题和原文整理。前台出现不代表持续使用，记录空白不代表休息。").font(.caption).foregroundStyle(.secondary)
+            }
+            if let topics=d.related?.topics,!topics.isEmpty {
+                Text("最近七个归档日的主题和待核对线索").fontWeight(.medium)
+                Text(verbatim:topics.joined(separator:"\n")).textSelection(.enabled).lineSpacing(5)
+                Text("根据标题、应用记录和原文归纳。不能确认实际阅读、操作目的或因果关系。").font(.caption).foregroundStyle(.secondary)
+            }
             if let o=b.outline {
                 HStack {
                     metric("可读内容",o.usable)
