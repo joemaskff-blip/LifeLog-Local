@@ -80,7 +80,7 @@ def plan(doc):
  facts=dict(date=doc['date'],apps=[[a['app'][:36],round(a['foreground_ms']/60000,1)] for a in doc['apps'][:5]],
     sites=[[s['host'][:50],round(s['ms']/60000,1)] for s in doc.get('websites',[])[:4]],
     counts=doc['counts'],links=[v['label']+' '+v['terms'] for v in doc.get('connections',[])[:3]])
- return hashed(['090.3',facts,nodes]+(['mixed-v2'] if mixed(nodes) else [])),facts,nodes
+ return hashed(['090.3',facts,nodes]+(['observed-v1'] if passive(nodes) else [])+(['mixed-v2'] if mixed(nodes) else [])),facts,nodes
 def mixed(nodes):
     counts=Counter(row[1] for payload,_ in nodes for row in payload['entries'])
     return counts['浏览']>=6 and counts['浏览']*2>=sum(counts.values()) and bool(counts['随记'] or counts['录音'])
@@ -120,6 +120,29 @@ def chosen_title(raw, titles):
     return '另有网页前台采样，未确认阅读内容。'
 
 
+def passive(nodes):
+    return any(row[1] in ('截图','浏览','通知','正文') for payload,_ in nodes for row in payload['entries'])
+
+
+def observed(nodes,apps=(),sites=()):
+    # An action label cannot establish the outcome of an operation.
+    rows=[row for payload,_ in nodes for row in payload['entries']]
+    images=[row for row in rows if row[1]=='截图']
+    detail=''
+    if images:
+        terms=('自动化','截屏','快捷指令','保存文件','询问保存位置','如果文件存在则覆盖',
+               '麦克风','同步','添加朋友','加入购物车','领券')
+        found=[word for word in terms if any(word in row[3] for row in images)]
+        detail=f'截图文字共 {len(images)} 组'
+        if found:detail+='，出现'+'、'.join('「'+word+'」' for word in found[:6])
+        detail+='。无法确认操作结果。'
+    if any(row[1] in ('浏览','正文') for row in rows):
+        hosts=[s['host'] for s in sites[:3] if re.fullmatch(r'[a-zA-Z0-9.-]{3,50}',s['host'])]
+        detail+=('网页采样包括'+'、'.join(hosts) if hosts else '有网页采样')+'，无法确认阅读内容。'
+    if any(row[1]=='通知' for row in rows):detail+='有通知记录，处理情况未知。'
+    return mixed_review(personal_sources(nodes),detail,apps) or '该时段的来源见分时回顾。'
+
+
 def stage_key(payload,generation=None):
  return hashed(['cp27-staged-summary-v1',generation,payload])
 def compile_day(doc,cache,call,checkpoint,generation=None):
@@ -130,6 +153,31 @@ def compile_day(doc,cache,call,checkpoint,generation=None):
         cache[k]=call(payload)
         checkpoint(cache)
     return cache[k]
+ if passive(nodes):
+    chunks=[dict(title=f['period'],ids=ids,text=observed([(f,ids)])) for f,ids in nodes] if len(nodes)>1 else []
+    facts=dict(date=doc['date'],parts=[])
+    if mixed(nodes):
+       personal=personal_sources(nodes)
+       if personal:
+           titles=[]
+           for payload,_ in nodes:
+               for _,source,_,body in payload['entries']:
+                   if source!='浏览':continue
+                   for title in re.findall(r'《([^《》\n]{3,54})》',body):
+                       if title not in titles and not re.search(r'口令|验证码|密码|密钥|[0-9]{10,}',title):
+                           titles.append(title)
+                       if len(titles)>=8:break
+                   if len(titles)>=8:break
+               if len(titles)>=8:break
+           if titles:
+               # Bounded verbatim title counts, never generated action claims.
+               counts=Counter(t for f,_ in nodes for _,src,_,body in f['entries'] if src=='浏览'
+                              for t in titles if '《'+t+'》' in body)
+               facts['parts']=[f'《{t}》出现 {n} 组' for t,n in counts.most_common()]
+               facts['titles']=titles
+               facts['summary_mode']='verified-title-v1'
+               return mixed_review(personal,chosen_title(summarize(facts),titles),doc['apps']),chunks,key
+    return observed(nodes,doc['apps'],doc.get('websites',[])),chunks,key
  if len(nodes)<=1:
     facts['entries']=nodes[0][0]['entries'] if nodes else []
     return summarize(facts),[],key
@@ -145,26 +193,6 @@ def compile_day(doc,cache,call,checkpoint,generation=None):
         reduced.append([group[0][0][:5]+' – '+group[-1][0][-5:],summarize(dict(stage='合并',date=doc['date'],parts=group))[:200]])
     results=reduced
  facts=dict(date=doc['date'],parts=[r[1] for r in results])
- if mixed(nodes):
-    personal=personal_sources(nodes)
-    if personal:
-        titles=[]
-        for payload,_ in nodes:
-            for _,source,_,body in payload['entries']:
-                if source!='浏览':continue
-                for title in re.findall(r'《([^《》\n]{3,54})》',body):
-                    if title not in titles and not re.search(r'口令|验证码|密码|密钥|[0-9]{10,}',title):
-                        titles.append(title)
-                    if len(titles)>=8:break
-                if len(titles)>=8:break
-            if len(titles)>=8:break
-        if titles:
-            facts['titles']=titles
-            facts['summary_mode']='verified-title-v1'
-            return mixed_review(personal,chosen_title(summarize(facts),titles),doc['apps']),chunks,key
-        sites=[s['host'] for s in doc.get('websites',[])[:3] if re.fullmatch(r'[a-zA-Z0-9.-]{3,50}',s['host'])]
-        detail='网页采样包括'+'、'.join(sites)+'，无法确认阅读内容。' if sites else chosen_title('',[])
-        return mixed_review(personal,detail,doc['apps']),chunks,key
  return summarize(facts),chunks,key
 
 def storage(c,now):

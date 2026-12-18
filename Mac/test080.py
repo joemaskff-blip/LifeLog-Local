@@ -38,7 +38,7 @@ class FeatureTest(unittest.TestCase):
   with patch.object(p,'model_ready',return_value=False):p.generate(self.home/'Daily',DAY,api,False)
   self.assertIn('未安装',p.brief_status(self.home/'Daily',DAY)['status'])
  def test_cache_stale_preserves(self):
-  self.seed();root=self.home/'Daily'
+  api.maclog(self.c,[make('note','我想报名参加周末的古籍修复公开课。',45000)]);self.call('analyze');root=self.home/'Daily'
   with patch.object(p,'model_ready',return_value=True),patch.object(p,'infer',return_value='摘要') as model:
    p.generate(root,DAY,api,False);p.generate(root,DAY,api,False)
    self.assertEqual(model.call_count,1)

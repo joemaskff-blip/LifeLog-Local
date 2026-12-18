@@ -526,7 +526,10 @@ def related_rows(c,home,api,root,d,signature,guard=None,activity=None):
         opens=recap.collect(events,api.string_at,
             lambda e:states.get(e['id']) not in ('隐藏','排除','纠正'),
             meaning.stats.eligible_flags,day)
-        activity.update(recap.activity(opens,out,api.string_at,related_evidence))
+        kept={x[3] for x in opens}
+        gaps=sorted(e['at'] for e in events.values() if e['kind']=='gap' or
+                    (e['kind']=='open' and e['id'] not in kept))
+        activity.update(recap.activity(opens,out,api.string_at,related_evidence,gaps))
     return out
 
 
@@ -903,10 +906,11 @@ def generate(root,day,api,background):
                      model='Qwen3-1.7B-Q4_K_M',model_generation=generation,review_schema='lifelog.review.v2',
                      previous_review_key=previous.get('key'),source_archive_sha256=digest((encode(doc)+'\n').encode()),
                      provenance={'original_observations':'/events','evidence_index':'/behavior_evidence',
-                                 'summary_is_model_inference':True,'not_verified_facts':True,
+                                 'summary_is_model_inference':not layers.passive(nodes) or '网页标题中出现《' in text,'not_verified_facts':True,
                                  'unknown_policy':'Omission is not negative evidence; this text does not replace originals.'},
                      sources=list(dict.fromkeys(v for _,ids in nodes for v in ids)))
-            lines=['# '+day+' · 每日回顾','','本机模型生成，请对照原始记录。','',safe(text)]
+            label='本机按来源整理，请对照原始记录。' if layers.passive(nodes) else '本机模型生成，请对照原始记录。'
+            lines=['# '+day+' · 每日回顾','',label,'',safe(text)]
             for part in parts:
                 lines+=['','### '+part['title'],'',safe(part['text']),'','来源　'+' '.join(x[:12] for x in part['ids'])]
             if not doc.get('outline'):doc['outline']=layers.outline(doc)

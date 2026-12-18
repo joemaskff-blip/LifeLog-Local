@@ -28,22 +28,33 @@ def collect(events, clock, allowed, eligible, day):
     return sorted(opens)[:12000]
 
 
-def activity(opens, rows, clock, evidence):
+def activity(opens, rows, clock, evidence, gaps=None):
     lines=[]; refs=set()
     by_device=defaultdict(list)
     for at,device,name,ref in opens:
         by_device[device].append((at,name,ref))
     mac=by_device['Mac']; times=[x[0] for x in mac]
-    remote=[]; trials=[]
-    for t,name,ref in by_device['iPhone']:
-        if name.casefold() not in REMOTE:continue
-        # Collapse bursts and require a quiet lead-in on the Mac.
-        if trials and t-trials[-1][0]<120000:continue
+    remote=[]; trials=[]; controls=[]; support=set()
+    phone=by_device['iPhone']
+    anchors=[t for t,name,_ in phone if name.casefold() in REMOTE]
+    def interrupted(a,b):
+        return bool(gaps and bisect_right(gaps,b)>bisect_right(gaps,a-1))
+    for t,name,ref in phone:
+        target=name.casefold() in REMOTE
+        sample=trials if target else controls
+        if sample and t-sample[-1][0]<120000:continue
+        if not target and bisect_right(anchors,t+120000)>bisect_right(anchors,t-120001):continue
         j=bisect_right(times,t)
         if j and t-times[j-1]<60000:continue
-        trials.append((t,ref))
-        if j<len(mac) and times[j]-t<=30000:
-            remote.append((t,name,mac[j][1],times[j]-t,ref,mac[j][2]))
+        if gaps is not None:
+            if not j or not times or times[-1]<t+30000 or interrupted(t-60000,t+30000):continue
+            support.update((mac[j-1][2],mac[bisect_right(times,t+29999)][2]))
+        hit=j<len(mac) and times[j]-t<=30000
+        sample.append((t,ref,hit))
+        support.add(ref)
+        if hit:
+            support.add(mac[j][2])
+            if target:remote.append((t,name,mac[j][1],times[j]-t,ref,mac[j][2]))
     for hour in range(0,24,6):
         devices=[]
         for device in ('Mac','iPhone'):
@@ -55,15 +66,18 @@ def activity(opens, rows, clock, evidence):
             devices.append(device+' 前台有'+'、'.join(top))
         if devices:lines.append(f'{hour:02d}–{hour+6:02d} 时  '+'；'.join(devices))
     if len(remote)>=2 and len(remote)*2>=len(trials):
-        refs.update(ref for _,ref in trials)
+        refs.update(support)
         t,name,app,delay,_,_=remote[0]
-        for x in remote:refs.update(x[-2:])
+
         lines.append(f'在 Mac 至少一分钟未出现新前台记录后，iPhone 出现远程工具的 {len(trials)} 个时段中，有 {len(remote)} 次在随后 30 秒内出现 Mac 前台记录。例如 {clock(t)[11:19]} {name}，约 {round(delay/1000)} 秒后出现 {app}。仅为时间顺序，不能确认远程操作。')
+        if len(controls)>=10:
+            count=sum(x[2] for x in controls)
+            lines.append(f'同日其他手机应用按同样条件取样，排除远程工具前后两分钟，有 {count}/{len(controls)} 次也出现该顺序。样本仅覆盖有记录的时段。')
     # Count ordered foreground markers, not sessions, attention or prompts.
     returns=0
     for a,b,c in zip(mac,mac[1:],mac[2:]):
         if (a[1]==c[1] and a[1].casefold() in BROWSER and b[1].casefold() in ASSISTANT
-                and a[0]<b[0]<c[0] and c[0]-a[0]<=120000):
+                and not interrupted(a[0],c[0]) and a[0]<b[0]<c[0] and c[0]-a[0]<=120000):
             returns+=1;refs.update((a[2],b[2],c[2]))
     if returns>=3:
         lines.append(f'Mac 有 {returns} 组连续前台记录在两分钟内从浏览器切到 AI 工具、再回到同一浏览器。')
@@ -93,7 +107,8 @@ def activity(opens, rows, clock, evidence):
     for name,events in projects.items():
         if events[-1]['at']-events[0]['at']>90000 and evidence.shared_config(events[0],events[-1]):
             refs.update((events[0]['id'],events[-1]['id']))
-            lines.append('不同时间的截图都有「'+name+'」的配置文字，无法确认是否已修改。')
+            _,first,second=evidence.shared_config(events[0],events[-1])
+            lines.append('不同时间的截图都有「'+name+'」的配置文字「'+first+'」「'+second+'」，无法确认是否已修改。')
             break
     # Keep the two modalities distinct; never promote an imported text note to ASR.
     picks=[]
@@ -114,7 +129,7 @@ def activity(opens, rows, clock, evidence):
         if v['device']=='iPhone' and re.search(r'录音|说话|语音|听写|转写|收音|麦克风|同步|文件|快捷指令',v['excerpt']):
             j=bisect_right(times,t)
             nearby=[x for x in mac[j:j+4] if x[0]-t<=30000]
-            if nearby:
+            if nearby and not interrupted(t,nearby[-1][0]):
                 refs.update(x[2] for x in nearby)
                 line+='。Mac 随后出现'+'、'.join(f'{x[1]}（约 {round((x[0]-t)/1000)} 秒后）' for x in nearby)+'，是否相关未知。'
         lines.append(line)
@@ -163,20 +178,34 @@ def project_topic(activities,rows):
     for r in rows:
         if r['kind']!='web' or PRIVATE.search(r['excerpt']):continue
         match=re.match(r'^Release ([A-Za-z][\w.-]{3,31})\b[^·|\n]{0,60}?\b(v?\d+\.\d+(?:\.\d+)?)\b',r['excerpt'])
-        if match and re.search(r'/'+re.escape(match[1])+r'(?:[-_.]|\b)',r['excerpt'],re.I):
-            releases.append((r,match[1],match[2]))
+        if not match:continue
+        repo=re.search(r'(?:^|[ ·|])([\w.-]+/'+re.escape(match[1])+r'(?:[-_.][\w.-]+)?)(?=\s|$)',r['excerpt'],re.I)
+        if repo:releases.append((r,match[1],match[2],repo[1]))
+    releases.sort(key=lambda x:x[0]['at'])
     for day,item in sorted(activities.items()):
         for name,refs in item.get('configured',{}).items():
             active=[(d,v['apps'][name.casefold()]) for d,v in sorted(activities.items())
                     if name.casefold() in v.get('apps',{})]
             if len(active)<2:continue
-            for r,project,version in releases:
+            for r,project,version,repo in releases:
                 if name.casefold()!=project.casefold() or day==r['day']:continue
                 dates='、'.join(d[5:] for d,_ in active)
-                line=(f'{name} 的配置文字出现在 {day[5:]} 的截图中。'
-                      f'{r["day"][5:]} 的网页标题有同名项目的 {version} 发布记录。'
-                      f'Mac 在 {dates} 有同名应用前台记录。无法确认具体修改或安装。')
-                return [dict(lines=[line],refs=refs+[r['id']]+[i for _,i in active])]
+                pages={};seen=list(refs)+[i for _,i in active]
+                for entry,_,v,slug in releases:
+                    if slug.casefold()!=repo.casefold() or v in pages:continue
+                    pages[v]=entry['day'][5:]+' 的 '+v
+                    seen.append(entry['id'])
+                    if len(pages)==4:break
+                line=f'{name} 的配置文字出现在 {day[5:]} 的截图中。同一仓库的版本页标题按采样顺序有'+'、'.join(pages.values())+'。'
+                for x in sorted(rows,key=lambda y:y['at']):
+                    if (x['kind']=='web' and x['device']==r['device']=='Mac' and r['day']==x['day']
+                            and 1000<=x['at']-r['at']<=1800000 and not PRIVATE.search(x['excerpt'])
+                            and re.match(r'^GitHub - '+re.escape(repo)+r'(?=[:\s]|$)',x['excerpt'],re.I)):
+                        seen.append(x['id'])
+                        line+=f'Mac 出现 {version} 版本页约 {round((x["at"]-r["at"])/1000)} 秒后出现该仓库主页。'
+                        break
+                line+=f'Mac 在 {dates} 有同名应用前台记录。无法确认具体修改或安装。'
+                return [dict(lines=[line],refs=seen)]
     return []
 
 

@@ -7,7 +7,7 @@ import hashlib
 import re
 import unicodedata
 
-VERSION='related-r2-v7'
+VERSION='related-r2-v8'
 WINDOW=7
 RECENT=3
 RESERVE=4
