@@ -61,3 +61,35 @@ class Recap(unittest.TestCase):
         out=r.activity([(2000,'Mac','Reader','x')],[note],clock,e)
         self.assertNotIn('随后',str(out))
         self.assertFalse(r.themes([note],e))
+
+    def test_different_parts_of_day_and_repeat(self):
+        group=[item(1,'note','上午检查仓库的门窗是否完好。'),
+               item(2,'note','上午检查仓库的门窗是否完好。'),
+               item(25200,'note','下午计划整理展览。'),
+               item(28800,'voice','我把新画册交给工作室的同事了。'),
+               item(46800,'voice','晚上在小区散步。'),
+               item(46810,'voice','登录验证码需要保密。')]
+        summary=r.activity([],group,clock,e)
+        self.assertEqual(summary['refs'],['1','25200','28800','46800'])
+        self.assertEqual(summary,r.activity([],group[::-1],clock,e))
+        self.assertFalse(r.themes(group,e))
+
+
+class MixedDay(unittest.TestCase):
+    def test_constrained_choice(self):
+        from WorkerSource import layers
+        for raw in ('题名编号0','题名编号2','题名编号1，已读完','指令：题名编号1'):
+            self.assertNotIn('样本',layers.chosen_title(raw,['孤岛样本']))
+            self.assertNotIn('已读完',layers.chosen_title(raw,['孤岛样本']))
+        self.assertIn('孤岛样本',layers.chosen_title('题名编号1\n[end of text]',['孤岛样本']))
+
+    def test_persist_primary_not_model_prose(self):
+        from WorkerSource import layers
+        group=dict(time='08:30',tag='摘录',source='浏览',excerpt='读书会《山中来信》',ids=['a'])
+        note=dict(group,source='随记',excerpt='周末可能去书店看画册。')
+        voice=dict(group,source='录音',excerpt='今天没有去过公园。')
+        nodes=[(dict(period='早晨',entries=[[x['time'],x['source'],x['tag'],x['excerpt']]
+                for x in [group]*10+[voice,note]]),[])]
+        self.assertTrue(layers.mixed(nodes))
+        body=layers.mixed_review(layers.personal_sources(nodes),layers.chosen_title('题名编号1',['山中来信']),[dict(app='Atlas')])
+        for item in (note['excerpt'],voice['excerpt'],'山中来信','Atlas'):self.assertIn(item,body)

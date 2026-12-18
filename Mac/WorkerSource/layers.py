@@ -80,7 +80,46 @@ def plan(doc):
  facts=dict(date=doc['date'],apps=[[a['app'][:36],round(a['foreground_ms']/60000,1)] for a in doc['apps'][:5]],
     sites=[[s['host'][:50],round(s['ms']/60000,1)] for s in doc.get('websites',[])[:4]],
     counts=doc['counts'],links=[v['label']+' '+v['terms'] for v in doc.get('connections',[])[:3]])
- return hashed(['090.3',facts,nodes]),facts,nodes
+ return hashed(['090.3',facts,nodes]+(['mixed-v2'] if mixed(nodes) else [])),facts,nodes
+def mixed(nodes):
+    counts=Counter(row[1] for payload,_ in nodes for row in payload['entries'])
+    return counts['浏览']>=6 and counts['浏览']*2>=sum(counts.values()) and bool(counts['随记'] or counts['录音'])
+
+
+def personal_sources(nodes):
+    # Keep exact, short primary evidence outside the lossy merge tree.
+    periods={}
+    for payload,_ in nodes:
+        for time,source,_,text in payload['entries']:
+            if source not in ('随记','录音') or len(text)<6 or ' … ' in text:continue
+            if re.search(r'口令|验证码|密钥|密码|[0-9]{10,}',text):continue
+            key=(source,payload['period'])
+            if key not in periods or len(text)>len(periods[key][1]):
+                periods[key]=(source,text)
+    return sorted(periods.values(),key=lambda v:-len(v[1]))[:3]
+
+
+def mixed_review(personal,selected,apps):
+    # Free-form model prose must not be presented as an observed action.
+    text=''.join(f'{source}原文「{body[:76]}'+('…' if len(body)>76 else '')+'」。' for source,body in personal)
+    names=[]
+    for app in apps:
+        name=' '.join(app.get('app','').split())
+        if not name or len(name)>32 or name in names or re.search(r'密码|口令|验证码|密钥|[0-9]{10,}',name):continue
+        names.append(name)
+        if len(names)==3:break
+    if names:text+='前台记录包括'+'、'.join(names)+'。'
+    return text+selected
+
+
+def chosen_title(raw, titles):
+    answer=raw.split('<|im_end|>')[0].split('[end of text]')[0].rsplit('</think>',1)[-1].strip()
+    choice=re.fullmatch(r'题名编号\s*([1-8])[。.]?',answer)
+    if choice and int(choice[1])<=len(titles):
+        return '网页标题中出现《'+titles[int(choice[1])-1]+'》，无法确认阅读或收听。'
+    return '另有网页前台采样，未确认阅读内容。'
+
+
 def stage_key(payload,generation=None):
  return hashed(['cp27-staged-summary-v1',generation,payload])
 def compile_day(doc,cache,call,checkpoint,generation=None):
@@ -106,6 +145,26 @@ def compile_day(doc,cache,call,checkpoint,generation=None):
         reduced.append([group[0][0][:5]+' – '+group[-1][0][-5:],summarize(dict(stage='合并',date=doc['date'],parts=group))[:200]])
     results=reduced
  facts=dict(date=doc['date'],parts=[r[1] for r in results])
+ if mixed(nodes):
+    personal=personal_sources(nodes)
+    if personal:
+        titles=[]
+        for payload,_ in nodes:
+            for _,source,_,body in payload['entries']:
+                if source!='浏览':continue
+                for title in re.findall(r'《([^《》\n]{3,54})》',body):
+                    if title not in titles and not re.search(r'口令|验证码|密码|密钥|[0-9]{10,}',title):
+                        titles.append(title)
+                    if len(titles)>=8:break
+                if len(titles)>=8:break
+            if len(titles)>=8:break
+        if titles:
+            facts['titles']=titles
+            facts['summary_mode']='verified-title-v1'
+            return mixed_review(personal,chosen_title(summarize(facts),titles),doc['apps']),chunks,key
+        sites=[s['host'] for s in doc.get('websites',[])[:3] if re.fullmatch(r'[a-zA-Z0-9.-]{3,50}',s['host'])]
+        detail='网页采样包括'+'、'.join(sites)+'，无法确认阅读内容。' if sites else chosen_title('',[])
+        return mixed_review(personal,detail,doc['apps']),chunks,key
  return summarize(facts),chunks,key
 
 def storage(c,now):

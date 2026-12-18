@@ -68,7 +68,7 @@ def activity(opens, rows, clock, evidence):
     if returns>=3:
         lines.append(f'Mac 有 {returns} 组连续前台记录在两分钟内从浏览器切到 AI 工具、再回到同一浏览器。')
     seen=set(); works={}; voices=[]; titles=[]; projects=defaultdict(list)
-    for r in sorted(rows,key=lambda r:r['at']):
+    for r in sorted(rows,key=lambda r:(r['at'],r['id'])):
         text=r['excerpt']; kind=r['kind']
         if PRIVATE.search(text) or (kind,text) in seen:continue
         seen.add((kind,text))
@@ -98,8 +98,16 @@ def activity(opens, rows, clock, evidence):
     # Keep the two modalities distinct; never promote an imported text note to ASR.
     picks=[]
     for k in ('voice','note'):
-        group=[v for v in voices if v['kind']==k]
-        if group:picks.append(max(group,key=lambda v:len(v['excerpt'])))
+        # Keep the strongest excerpt per local six-hour period. Repeated
+        # transcription bursts in one period cannot erase later observations.
+        periods={}
+        for v in voices:
+            if v['kind']!=k:continue
+            period=((v['at']//3600000+8)%24)//6
+            old=periods.get(period)
+            if old is None or len(old['excerpt'])<len(v['excerpt']):
+                periods[period]=v
+        picks.extend(periods.values())
     for v in sorted(picks,key=lambda r:r['at']):
         t=v['at'];refs.add(v['id'])
         line=clock(t)[11:19]+' '+v['device']+evidence.LABEL[v['kind']]+'「'+clip(v['excerpt'],76)+'」'
